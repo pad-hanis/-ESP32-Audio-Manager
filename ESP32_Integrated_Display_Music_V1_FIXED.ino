@@ -1399,49 +1399,9 @@ void handleMusicRoot()
 
 void handlePlay()
 {
-  Serial.println("[WEB] PLAY");
-
-  if (uploadActive)
-  {
-    Serial.println("[WEB] PLAY BLOCKED - UPLOAD");
-
-    redirectHome();
-
-    return;
-  }
-
-  if (paused)
-  {
-    // Re-enable I2S before allowing the MP3 decoder to continue.
-    // I2S is stopped while paused to prevent the driver repeating
-    // the last DMA buffer as a sustained tone.
-    if (audioOutput == nullptr || !audioOutput->begin())
-    {
-      Serial.println("[PLAYER] RESUME FAILED - I2S OUTPUT");
-      webNotice = "Resume failed. Press Stop, then Play to restart the track.";
-      redirectHome();
-      return;
-    }
-
-    paused = false;
-    playing = true;
-
-    Serial.println("[PLAYER] RESUME");
-
-    redirectHome();
-
-    return;
-  }
-
-  if (!playing)
-  {
-    playCurrent();
-  }
-  else
-  {
-    Serial.println("[PLAYER] ALREADY PLAYING");
-  }
-
+  if(uploadActive){redirectHome();return;}
+  AudioCommand c={}; c.type=AC_PLAY;
+  if(!queueAudioCommand(c)) webNotice="فرمان پخش در صف قرار نگرفت؛ دوباره تلاش کنید.";
   redirectHome();
 }
 
@@ -1451,24 +1411,8 @@ void handlePlay()
 
 void handlePause()
 {
-  Serial.println("[WEB] PAUSE");
-
-  if (playing && mp3 != nullptr)
-  {
-    // Stop I2S DMA while retaining the MP3 decoder and file position.
-    // Otherwise some I2S drivers repeat the last DMA buffer and create
-    // a continuous tone instead of silence.
-    if (audioOutput != nullptr)
-    {
-      audioOutput->stop();
-    }
-
-    paused = true;
-    playing = false;
-
-    Serial.println("[PLAYER] PAUSED - I2S STOPPED");
-  }
-
+  AudioCommand c={}; c.type=AC_PAUSE;
+  if(!queueAudioCommand(c)) webNotice="فرمان مکث در صف قرار نگرفت.";
   redirectHome();
 }
 
@@ -1478,12 +1422,8 @@ void handlePause()
 
 void handleStop()
 {
-  Serial.println("[WEB] STOP");
-
-  stopAudio();
-
-  Serial.println("[PLAYER] STOPPED");
-
+  AudioCommand c={}; c.type=AC_STOP;
+  if(!queueAudioCommand(c)) webNotice="فرمان توقف در صف قرار نگرفت.";
   redirectHome();
 }
 
@@ -1493,8 +1433,8 @@ void handleStop()
 
 void handleNext()
 {
-  nextTrack();
-
+  AudioCommand c={}; c.type=AC_NEXT;
+  if(!queueAudioCommand(c)) webNotice="فرمان آهنگ بعدی در صف قرار نگرفت.";
   redirectHome();
 }
 
@@ -1504,8 +1444,8 @@ void handleNext()
 
 void handlePrevious()
 {
-  previousTrack();
-
+  AudioCommand c={}; c.type=AC_PREVIOUS;
+  if(!queueAudioCommand(c)) webNotice="فرمان آهنگ قبلی در صف قرار نگرفت.";
   redirectHome();
 }
 
@@ -1515,32 +1455,11 @@ void handlePrevious()
 
 void handlePlayFile()
 {
-  Serial.println("[WEB] PLAY FILE");
-
-  if (!webServer.hasArg("i"))
-  {
-    redirectHome();
-    return;
-  }
-
-  int index = webServer.arg("i").toInt();
-
-  Serial.print("[WEB] INDEX = ");
-  Serial.println(index);
-
-  if (index < 0 || index >= playlistCount)
-  {
-    Serial.println("[WEB] INVALID INDEX");
-
-    redirectHome();
-    return;
-  }
-
-  if (alarmPlaybackActive) stopAudio();
-  currentIndex = index;
-
-  playCurrent();
-
+  if(!webServer.hasArg("i")){redirectHome();return;}
+  int index=webServer.arg("i").toInt();
+  if(index<0||index>=playlistCount){redirectHome();return;}
+  AudioCommand c={}; c.type=AC_PLAY_INDEX; c.value=index;
+  if(!queueAudioCommand(c)) webNotice="فرمان پخش فایل در صف قرار نگرفت.";
   redirectHome();
 }
 
@@ -1587,7 +1506,7 @@ void handleFolder()
 
   dir.close();
 
-  stopAudio();
+  if(!stopAudioForStorageOperation()){webServer.send(503,"text/plain","Audio task did not stop in time");return;}
 
   currentFolder = path;
 
@@ -1780,7 +1699,7 @@ void handleDelete()
 
   if (path == currentTrack)
   {
-    stopAudio();
+    if(!stopAudioForStorageOperation()){webServer.send(503,"text/plain","Audio task did not stop in time");return;}
   }
 
   bool ok = SD.remove(path);
@@ -1828,8 +1747,8 @@ void handleUpload()
     uploadWriteFailed = false;
     uploadBytesWritten = 0;
 
-    // SD writes and audio reads share the SPI bus; suspend playback during upload.
-    stopAudio();
+    // پخش پیش از نوشتن روی SD به‌طور کامل متوقف می‌شود.
+    if(!stopAudioForStorageOperation()){uploadActive=false;uploadWriteFailed=true;webNotice="Audio stop timeout before upload.";return;}
 
     String filename = getFileName(upload.filename);
     filename.trim();
@@ -2013,7 +1932,7 @@ void handleAlarmDelete()
 {
   uint32_t id=(uint32_t)webServer.arg("id").toInt();int ix=findAlarmIndex(id);
   if(ix<0){redirectHome();return;}
-  if(alarmPlaybackActive&&activeAlarmId==id)stopAudio();
+  if(alarmPlaybackActive&&activeAlarmId==id){AudioCommand c={};c.type=AC_STOP;queueAudioCommand(c);}
   if(alarmMutex)xSemaphoreTake(alarmMutex,portMAX_DELAY);
   AlarmItem removed=alarms[ix];
   for(int i=ix;i<alarmCount-1;++i)alarms[i]=alarms[i+1];--alarmCount;
@@ -2054,9 +1973,10 @@ void handleSeek(){
   int pct=constrain(webServer.arg("p").toInt(),0,100); String path=currentTrack;
   File f=SD.open(path); if(!f){webServer.send(404,"text/plain","Track missing");return;} uint32_t size=f.size(); f.close();
   uint32_t bytePos=(uint32_t)(((uint64_t)size*pct)/100ULL);
-  // Reset decoder at the approximate MP3 byte position. Exact duration depends on VBR metadata.
-  bool ok=startTrack(path,bytePos);
-  if(!ok) webServer.send(500,"text/plain","Seek/restart failed"); else webServer.send(202,"text/plain","Seek queued");
+  AudioCommand c={}; c.type=AC_SEEK; c.bytePosition=bytePos;
+  snprintf(c.path,sizeof(c.path),"%s",path.c_str());
+  if(!queueAudioCommand(c)) webServer.send(503,"text/plain","Audio command queue full");
+  else webServer.send(202,"text/plain","Seek queued");
 }
 
 void handleApiStatus()
@@ -2165,7 +2085,7 @@ bool copyTree(const String& src,const String& dst,int depth=0){
   in.close();if(!SD.mkdir(dst))return false;File dir=SD.open(src);if(!dir)return false;File e;while((e=dir.openNextFile())){String n=getFileName(e.name());bool childDir=e.isDirectory();e.close();String a=src=="/"?"/"+n:src+"/"+n;String b=dst=="/"?"/"+n:dst+"/"+n;if(!childDir&&!isMP3(n))continue;if(!copyTree(a,b,depth+1)){dir.close();return false;}}dir.close();return true;
 }
 void handleDownload(){String path=normalizePath(webServer.arg("path"));if(!safePath(path)||!SD.exists(path)){webServer.send(404,"text/plain","Not found");return;}File f=SD.open(path,FILE_READ);if(!f||f.isDirectory()){if(f)f.close();webServer.send(400,"text/plain","File required");return;}String name=getFileName(path);webServer.sendHeader("Content-Disposition","attachment; filename=\""+name+"\"");webServer.streamFile(f,"application/octet-stream");f.close();}
-void handleRename(){String path=normalizePath(webServer.arg("path"));String name=webServer.arg("name");name.trim();if(!safePath(path)||path=="/"||!SD.exists(path)||!validFolderName(name)){webServer.send(400,"text/plain","Invalid path/name");return;}int slash=path.lastIndexOf('/');String parent=slash<=0?"/":path.substring(0,slash);String dst=parent=="/"?"/"+name:parent+"/"+name;if(!isDirectoryPath(path)&&isMP3(path)&&!isMP3(name))dst+=".mp3";if(SD.exists(dst)){webServer.send(409,"text/plain","Already exists");return;}if(path==currentTrack)stopAudio();if(!SD.rename(path,dst)){webServer.send(500,"text/plain","Rename failed");return;}if(currentFolder==path)currentFolder=dst;buildPlaylist();webServer.send(200,"text/plain","OK");}
+void handleRename(){String path=normalizePath(webServer.arg("path"));String name=webServer.arg("name");name.trim();if(!safePath(path)||path=="/"||!SD.exists(path)||!validFolderName(name)){webServer.send(400,"text/plain","Invalid path/name");return;}int slash=path.lastIndexOf('/');String parent=slash<=0?"/":path.substring(0,slash);String dst=parent=="/"?"/"+name:parent+"/"+name;if(!isDirectoryPath(path)&&isMP3(path)&&!isMP3(name))dst+=".mp3";if(SD.exists(dst)){webServer.send(409,"text/plain","Already exists");return;}if(path==currentTrack)stopAudioForStorageOperation();if(!SD.rename(path,dst)){webServer.send(500,"text/plain","Rename failed");return;}if(currentFolder==path)currentFolder=dst;buildPlaylist();webServer.send(200,"text/plain","OK");}
 void handleCopy(){String path=normalizePath(webServer.arg("path"));String dst=normalizePath(webServer.arg("dest"));if(!safePath(path)||!safePath(dst)||path=="/"||dst=="/"||path==dst||dst.startsWith(path+"/")){webServer.send(400,"text/plain","Invalid paths");return;}if(!SD.exists(path)){webServer.send(404,"text/plain","Source missing");return;}if(!copyTree(path,dst)){webServer.send(500,"text/plain","Copy failed; destination may exist or SD may be full");return;}buildPlaylist();webServer.send(200,"text/plain","OK");}
 void handleMove(){String path=normalizePath(webServer.arg("path"));String dst=normalizePath(webServer.arg("dest"));if(!safePath(path)||!safePath(dst)||path=="/"||dst=="/"||path==dst||dst.startsWith(path+"/")){webServer.send(400,"text/plain","Invalid paths");return;}if(!SD.exists(path)||SD.exists(dst)){webServer.send(409,"text/plain","Missing source or destination exists");return;}if(path==currentTrack)stopAudio();if(!SD.rename(path,dst)){webServer.send(500,"text/plain","Move failed");return;}if(currentFolder==path)currentFolder="/";buildPlaylist();webServer.send(200,"text/plain","OK");}
 bool isDirectoryPath(const String& path){File f=SD.open(path);bool d=f&&f.isDirectory();if(f)f.close();return d;}
