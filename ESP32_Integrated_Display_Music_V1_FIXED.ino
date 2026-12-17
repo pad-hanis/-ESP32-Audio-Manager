@@ -618,7 +618,7 @@ void startAlarmPlayback(const AlarmItem& a)
   if(!a.file.length()) return;
   if(xPortGetCoreID()!=1)
   {
-    AudioCommand c={}; c.type=AC_ALARM; c.gain=a.gain; c.repeats=a.repeatCount;
+    AudioCommand c={}; c.type=AC_ALARM; c.value=(int32_t)a.id; c.gain=a.gain; c.repeats=a.repeatCount;
     snprintf(c.path,sizeof(c.path),"%s",a.file.c_str());
     if(!queueAudioCommand(c)) Serial.println("[AUDIO] Alarm command queue full");
     return;
@@ -2355,7 +2355,7 @@ void processAudioCommands()
         break;
       case AC_ALARM:
         volumeBeforeAlarm=volumeGain;volumeGain=c.gain;alarmPlaybackPath=String(c.path);
-        alarmRepeatsRemaining=c.repeats;activeAlarmId=0;alarmPlaybackActive=true;
+        alarmRepeatsRemaining=c.repeats;activeAlarmId=(uint32_t)c.value;alarmPlaybackActive=true;
         if(!startTrack(alarmPlaybackPath)){alarmPlaybackActive=false;alarmRepeatsRemaining=0;volumeGain=volumeBeforeAlarm;}
         break;
     }
