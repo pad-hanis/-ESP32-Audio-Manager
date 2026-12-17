@@ -1305,7 +1305,7 @@ const char INDEX_HTML[] PROGMEM = R"esp32html(
   </section>
   <section id="files" class="pg">
     <article class="card"><div class="sectionhead"><h2>مدیریت کارت حافظه</h2><div><button id="new-folder">＋ پوشه جدید</button> <button id="refresh-files">↻ تازه‌سازی</button></div></div><div class="muted small">پوشه فعلی</div><div id="folder" dir="auto">/</div><div id="crumbs" class="crumbs"></div><div id="flist" class="list"><div class="empty">در حال خواندن کارت…</div></div></article>
-    <article class="card"><h2>بارگذاری فایل صوتی</h2><p class="note">فقط فایل MP3 پشتیبانی می‌شود. هنگام بارگذاری، پخش صدا موقتاً متوقف می‌شود. فایل ابتدا به‌صورت موقت نوشته می‌شود تا در صورت خطا، نسخه قبلی تا حد امکان حفظ شود.</p><form id="up"><div class="field"><label for="upf">انتخاب فایل MP3</label><input id="upf" type="file" accept=".mp3,audio/mpeg" required></div><button class="uploadbtn" type="submit">بارگذاری در پوشه فعلی</button><progress id="prog" class="progress" max="100" value="0" hidden></progress></form></article>
+    <article class="card"><h2>بارگذاری فایل صوتی</h2><p class="note">فقط فایل MP3 پشتیبانی می‌شود. پخش موسیقی هنگام بارگذاری ادامه پیدا می‌کند؛ برای حفظ پخش، فایل در حال پخش را با نام دیگری بارگذاری کنید. فایل ابتدا به‌صورت موقت نوشته می‌شود تا در صورت خطا، نسخه قبلی تا حد امکان حفظ شود.</p><form id="up"><div class="field"><label for="upf">انتخاب فایل MP3</label><input id="upf" type="file" accept=".mp3,audio/mpeg" required></div><button class="uploadbtn" type="submit">بارگذاری در پوشه فعلی</button><progress id="prog" class="progress" max="100" value="0" hidden></progress></form></article>
   </section>
   <section id="today" class="pg"><article class="card"><h2>برنامه امروز</h2><p id="tdate" class="muted"></p><div id="tlist"><div class="banner">برنامه امروز تا زمان اضافه شدن زمان‌بند واقعی و API ساعت در فریمور قابل محاسبه نیست.</div></div></article></section>
   <section id="settings" class="pg">
@@ -1346,7 +1346,7 @@ async function loadFiles(go){const box=$('#flist');box.replaceChildren(h('div',{
 async function del(n,p){if(!confirm(`فایل «${n}» برای همیشه حذف شود؟`))return;try{const r=await req('/delete?path='+encodeURIComponent(p));if(!r.ok)throw Error('delete');await loadFiles(F);toast('درخواست حذف ارسال شد')}catch(e){toast('حذف ناموفق بود',true)}}
 $('#refresh-files').addEventListener('click',()=>loadFiles());
 $('#new-folder').addEventListener('click',async()=>{const name=prompt('نام پوشه جدید (فقط حروف، عدد، خط تیره یا زیرخط):');if(!name)return;try{const r=await req('/mkdir?name='+encodeURIComponent(name));if(!r.ok)throw Error();await loadFiles(F);toast('درخواست ساخت پوشه انجام شد')}catch(_){toast('ساخت پوشه ناموفق بود؛ نام یا کارت حافظه را بررسی کنید',true)}});
-$('#up').addEventListener('submit',e=>{e.preventDefault();const f=$('#upf').files[0];if(!f||busy)return;if(!/\.mp3$/i.test(f.name)){toast('فقط فایل MP3 پشتیبانی می‌شود',true);return}if(S&&(S.playing||S.paused)&&!confirm('پخش هنگام بارگذاری متوقف می‌شود. ادامه می‌دهید؟'))return;const fd=new FormData();fd.append('file',f);const x=new XMLHttpRequest(),pr=$('#prog');busy=true;pr.hidden=false;pr.value=0;x.open('POST','/upload');x.timeout=900000;x.upload.onprogress=ev=>{if(ev.lengthComputable)pr.value=ev.loaded/ev.total*100};const end=()=>{busy=false;pr.hidden=true};x.onload=async()=>{end();await loadFiles(F);const ok=CUR.some(i=>i.n===f.name);toast(ok?'بارگذاری انجام شد':'فایل روی کارت تأیید نشد؛ نام یا فضای کارت را بررسی کنید',!ok);$('#up').reset()};x.onerror=x.ontimeout=()=>{end();toast('بارگذاری ناموفق بود؛ ارتباط را بررسی کنید',true)};x.send(fd)});
+$('#up').addEventListener('submit',e=>{e.preventDefault();const f=$('#upf').files[0];if(!f||busy)return;if(!/\.mp3$/i.test(f.name)){toast('فقط فایل MP3 پشتیبانی می‌شود',true);return}const fd=new FormData();fd.append('file',f);const x=new XMLHttpRequest(),pr=$('#prog');busy=true;pr.hidden=false;pr.value=0;x.open('POST','/upload');x.timeout=900000;x.upload.onprogress=ev=>{if(ev.lengthComputable)pr.value=ev.loaded/ev.total*100};const end=()=>{busy=false;pr.hidden=true};x.onload=async()=>{end();await loadFiles(F);const ok=CUR.some(i=>i.n===f.name);toast(ok?'بارگذاری انجام شد':'فایل روی کارت تأیید نشد؛ نام یا فضای کارت را بررسی کنید',!ok);$('#up').reset()};x.onerror=x.ontimeout=()=>{end();toast('بارگذاری ناموفق بود؛ ارتباط را بررسی کنید',true)};x.send(fd)});
 async function loadRelayNames(){try{const r=await req('/api/relay-names');if(!r.ok)throw Error();const names=await r.json();$$('#relaynames input').forEach((el,i)=>el.value=names[i]||('رله '+(i+1)));names.forEach((name,i)=>{const label=$('#relayLabel'+i);if(label)label.textContent=name})}catch(e){}}
 async function loadAlarms(){try{const r=await req('/api/alarms');alOK=r.ok;AL=r.ok?await r.json():[]}catch(e){alOK=false;AL=[]}const b=$('#alban');b.textContent=alOK?'زمان‌بند فعال است.':'خطا در دریافت زمان‌بند';const box=$('#allist');box.replaceChildren();if(!AL.length){box.append(h('div',{class:'empty'},'هنوز زنگی ثبت نشده است.'));return}for(const a of AL){const row=h('div',{class:'item'},h('span',{class:'nm'},`${a.time} — ${a.name}`,h('small',{},`${a.file||'بدون فایل صوتی'} · ${a.schedule||''} · ${a.relayMask?'رله‌ها: '+Array.from({length:8},(_,i)=>(a.relayMask&(1<<i))?'رله '+(i+1):'').filter(Boolean).join('، ')+' تا '+(a.endTime||'—'):'بدون رله'} · تکرار ${a.repeat||1}`)),h('button',{onclick:async()=>{await req('/alarm/toggle',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'id='+encodeURIComponent(a.id)});await loadAlarms()}},a.enabled?'خاموش':'روشن'),h('button',{class:'danger',onclick:async()=>{if(confirm('این زنگ حذف شود؟')){await req('/alarm/delete',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'id='+encodeURIComponent(a.id)});await loadAlarms()}}},'حذف'));box.append(row)}}
 $('#schedule').addEventListener('change',()=>{$('#datefield').hidden=$('#schedule').value!=='once';$('#customdays').hidden=$('#schedule').value!=='custom'});
@@ -1761,9 +1761,8 @@ void handleUpload()
     uploadWriteFailed = false;
     uploadBytesWritten = 0;
 
-    // پخش پیش از نوشتن روی SD به‌طور کامل متوقف می‌شود.
-    if(!stopAudioForStorageOperation()){uploadActive=false;uploadWriteFailed=true;webNotice="Audio stop timeout before upload.";return;}
-
+    // پخش موسیقی هنگام آپلود ادامه دارد؛ نوشتن فایل موقت با قفل SD
+    // و به‌صورت قطعه‌ای با خواندن فایل صوتی هماهنگ می‌شود.
     String filename = getFileName(upload.filename);
     filename.trim();
     if (!isMP3(filename) || filename.length() < 5 || filename.indexOf("..") >= 0 ||
@@ -1777,6 +1776,16 @@ void handleUpload()
     }
 
     uploadFinalPath = currentFolder == "/" ? "/" + filename : currentFolder + "/" + filename;
+
+    // جایگزینی فایل در حال پخش ایمن نیست؛ برای حفظ پخش، نام دیگری انتخاب شود.
+    if ((playing || paused) && uploadFinalPath == currentTrack)
+    {
+      uploadWriteFailed = true;
+      uploadActive = false;
+      webNotice = "برای حفظ پخش، فایل در حال پخش را با نام دیگری بارگذاری کنید.";
+      return;
+    }
+
     uploadTempPath = uploadFinalPath + ".uploading";
     uploadBackupPath = uploadFinalPath + ".previous";
 
@@ -2385,7 +2394,9 @@ void processAudioCommands()
   uint8_t processed=0;
   while(processed<8 && xQueueReceive(audioCommandQueue,&c,0)==pdTRUE)
   {
-    if(uploadActive && c.type!=AC_STOP)
+    // فرمان‌های عادی صوتی هنگام آپلود هم مجازند؛ قفل SD دسترسی
+    // decoder و نوشتن هر قطعه آپلود را به‌صورت ایمن نوبتی می‌کند.
+    if(uploadActive && c.type==AC_ALARM)
     {
       if(c.acknowledge && audioCommandAck)xSemaphoreGive(audioCommandAck);
       ++processed;
@@ -2435,7 +2446,7 @@ void serviceAudio()
   processAudioCommands();
   if(volumeChangePending){volumeGain=requestedVolumeGain;if(audioOutput)audioOutput->SetGain(volumeGain);volumeChangePending=false;}
   if(eqChangePending){eqBass=requestedBass;eqMid=requestedMid;eqTreble=requestedTreble;if(audioOutput)audioOutput->SetEQ(eqBass,eqMid,eqTreble);eqChangePending=false;saveEQSettings();}
-  if(!uploadActive&&playing&&!paused&&mp3){
+  if(playing&&!paused&&mp3){
     if(!mp3->isRunning()){
       Serial.println("[AUDIO] Decoder stopped unexpectedly");
       if(!audioRecoveryUsed&&currentTrack.length()&&SD.exists(currentTrack)){
