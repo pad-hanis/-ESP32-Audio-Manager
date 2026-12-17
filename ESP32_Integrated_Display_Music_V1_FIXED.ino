@@ -252,6 +252,29 @@ uint8_t lastRelayOutput = 0xFF;
 SemaphoreHandle_t alarmMutex = nullptr;
 TaskHandle_t relayTaskHandle = nullptr;
 
+// فرمان‌های صوتی فقط در task هسته ۱ اجرا می‌شوند.
+enum AudioCommandType : uint8_t { AC_PLAY, AC_PAUSE, AC_STOP, AC_NEXT, AC_PREVIOUS, AC_PLAY_INDEX, AC_SEEK, AC_TOGGLE, AC_ALARM };
+struct AudioCommand
+{
+  AudioCommandType type;
+  int32_t value;
+  uint32_t bytePosition;
+  float gain;
+  uint8_t repeats;
+  bool acknowledge;
+  char path[192];
+};
+QueueHandle_t audioCommandQueue = nullptr;
+SemaphoreHandle_t audioCommandAck = nullptr;
+SemaphoreHandle_t sdMutex = nullptr;
+TaskHandle_t controlTaskHandle = nullptr;
+
+bool queueAudioCommand(const AudioCommand& command, uint32_t waitMs=0);
+bool stopAudioForStorageOperation();
+void controlTask(void* parameter);
+void nextTrack();
+void previousTrack();
+void playCurrent();
 bool startTrack(String path, uint32_t seekByte = 0);
 void stopAudio(bool preserveAlarmState = false);
 
@@ -565,6 +588,28 @@ void appendAlarmFileOptions(String& html,const String& folder,int depth,int& cou
     else if(isMP3(n)&&safePath(path)){String ep=htmlEscape(path);html+="<option value='"+ep+"'>"+ep+"</option>";++count;}
   }
   dir.close();
+}
+
+bool queueAudioCommand(const AudioCommand& command, uint32_t waitMs)
+{
+  if(!audioCommandQueue) return false;
+  AudioCommand copy=command;
+  copy.acknowledge=(waitMs>0);
+  if(waitMs>0 && audioCommandAck) xSemaphoreTake(audioCommandAck,0);
+  if(xQueueSend(audioCommandQueue,&copy,pdMS_TO_TICKS(100))!=pdTRUE) return false;
+  if(waitMs==0) return true;
+  return audioCommandAck && xSemaphoreTake(audioCommandAck,pdMS_TO_TICKS(waitMs))==pdTRUE;
+}
+
+bool stopAudioForStorageOperation()
+{
+  // controlTask در زمان اجرای route قفل SD را نگه می‌دارد؛ برای توقف decoder
+  // قفل موقتاً آزاد می‌شود تا task صوتی بتواند فرمان STOP را اجرا کند.
+  if(sdMutex) xSemaphoreGive(sdMutex);
+  AudioCommand c={}; c.type=AC_STOP;
+  const bool stopped=queueAudioCommand(c,2500);
+  if(sdMutex) xSemaphoreTake(sdMutex,portMAX_DELAY);
+  return stopped;
 }
 
 void startAlarmPlayback(const AlarmItem& a)
