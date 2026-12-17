@@ -272,10 +272,12 @@ QueueHandle_t audioCommandQueue = nullptr;
 SemaphoreHandle_t audioCommandAck = nullptr;
 SemaphoreHandle_t sdMutex = nullptr;
 TaskHandle_t controlTaskHandle = nullptr;
+TaskHandle_t audioTaskHandle = nullptr;
 
 bool queueAudioCommand(const AudioCommand& command, uint32_t waitMs=0);
 bool stopAudioForStorageOperation();
 void controlTask(void* parameter);
+void audioTask(void* parameter);
 void nextTrack();
 void previousTrack();
 void playCurrent();
@@ -2395,6 +2397,9 @@ void controlTask(void* parameter)
 {
   for(;;)
   {
+    // Web/SD operations are serialized against the audio task by a FreeRTOS
+    // mutex. Priority inheritance lets this task finish a short SD operation
+    // promptly when the higher-priority audio task is waiting for the card.
     if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);
     webServer.handleClient();
     processJoystick();
@@ -2408,6 +2413,19 @@ void controlTask(void* parameter)
       setSystemClockFromDateTime(rt);
       clockValid=true;
     }
+    vTaskDelay(pdMS_TO_TICKS(1));
+  }
+}
+
+// Dedicated high-priority decoder task on Core 1. The Arduino loop task no
+// longer shares decoder time with other loop work; all MP3/I2S servicing stays
+// in this single owner task.
+void audioTask(void* parameter)
+{
+  (void)parameter;
+  for(;;)
+  {
+    serviceAudio();
     vTaskDelay(pdMS_TO_TICKS(1));
   }
 }
@@ -2518,8 +2536,14 @@ void setup()
   setupWebServer();
 
   Serial.println();
-  Serial.println("[READY] Control task: Core 0 | Audio decoder: Core 1");
-  if(audioCommandQueue&&audioCommandAck&&sdMutex){BaseType_t taskOk=xTaskCreatePinnedToCore(controlTask,"controlTask",8192,nullptr,2,&controlTaskHandle,0);if(taskOk!=pdPASS)Serial.println("[RTOS] ERROR: control task creation failed");}
+  Serial.println("[READY] Control task: Core 0 | High-priority audio task: Core 1");
+  if(audioCommandQueue&&audioCommandAck&&sdMutex)
+  {
+    BaseType_t audioOk=xTaskCreatePinnedToCore(audioTask,"audioTask",8192,nullptr,4,&audioTaskHandle,1);
+    if(audioOk!=pdPASS){audioTaskHandle=nullptr;Serial.println("[RTOS] ERROR: audio task creation failed; loop fallback will be used");}
+    BaseType_t controlOk=xTaskCreatePinnedToCore(controlTask,"controlTask",8192,nullptr,2,&controlTaskHandle,0);
+    if(controlOk!=pdPASS)Serial.println("[RTOS] ERROR: control task creation failed");
+  }
 
   Serial.println("[READY] Connect to WiFi:");
 
@@ -2540,7 +2564,7 @@ void setup()
 
 void loop()
 {
-  // loopTask به‌صورت پیش‌فرض روی Core 1 اجرا می‌شود؛ مالک decoder و I2S.
-  serviceAudio();
-  delay(0);
+  // Fallback only if the dedicated audio task could not be created.
+  if(!audioTaskHandle) serviceAudio();
+  delay(1);
 }
