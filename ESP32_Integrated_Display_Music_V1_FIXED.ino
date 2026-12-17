@@ -676,6 +676,7 @@ void relaySchedulerTask(void* parameter)
   for(;;)
   {
     struct tm nowFields;
+    bool evaluated=false;
     uint8_t requested=0;
     if(getClockFields(nowFields) && alarmMutex &&
        xSemaphoreTake(alarmMutex,pdMS_TO_TICKS(100))==pdTRUE)
@@ -683,8 +684,10 @@ void relaySchedulerTask(void* parameter)
       for(int i=0;i<alarmCount;++i)
         if(relayScheduleActive(alarms[i],nowFields)) requested|=alarms[i].relayMask;
       xSemaphoreGive(alarmMutex);
+      evaluated=true;
     }
-    writeRelayMask(requested);
+    // در زمان قفل بودن جدول، خروجی قبلی حفظ می‌شود تا رله بی‌دلیل قطع نشود.
+    if(evaluated) writeRelayMask(requested);
     vTaskDelay(pdMS_TO_TICKS(500));
   }
 }
@@ -2086,7 +2089,7 @@ bool copyTree(const String& src,const String& dst,int depth=0){
   in.close();if(!SD.mkdir(dst))return false;File dir=SD.open(src);if(!dir)return false;File e;while((e=dir.openNextFile())){String n=getFileName(e.name());bool childDir=e.isDirectory();e.close();String a=src=="/"?"/"+n:src+"/"+n;String b=dst=="/"?"/"+n:dst+"/"+n;if(!childDir&&!isMP3(n))continue;if(!copyTree(a,b,depth+1)){dir.close();return false;}}dir.close();return true;
 }
 void handleDownload(){String path=normalizePath(webServer.arg("path"));if(!safePath(path)||!SD.exists(path)){webServer.send(404,"text/plain","Not found");return;}File f=SD.open(path,FILE_READ);if(!f||f.isDirectory()){if(f)f.close();webServer.send(400,"text/plain","File required");return;}String name=getFileName(path);webServer.sendHeader("Content-Disposition","attachment; filename=\""+name+"\"");webServer.streamFile(f,"application/octet-stream");f.close();}
-void handleRename(){String path=normalizePath(webServer.arg("path"));String name=webServer.arg("name");name.trim();if(!safePath(path)||path=="/"||!SD.exists(path)||!validFolderName(name)){webServer.send(400,"text/plain","Invalid path/name");return;}int slash=path.lastIndexOf('/');String parent=slash<=0?"/":path.substring(0,slash);String dst=parent=="/"?"/"+name:parent+"/"+name;if(!isDirectoryPath(path)&&isMP3(path)&&!isMP3(name))dst+=".mp3";if(SD.exists(dst)){webServer.send(409,"text/plain","Already exists");return;}if(path==currentTrack)stopAudioForStorageOperation();if(!SD.rename(path,dst)){webServer.send(500,"text/plain","Rename failed");return;}if(currentFolder==path)currentFolder=dst;buildPlaylist();webServer.send(200,"text/plain","OK");}
+void handleRename(){String path=normalizePath(webServer.arg("path"));String name=webServer.arg("name");name.trim();if(!safePath(path)||path=="/"||!SD.exists(path)||!validFolderName(name)){webServer.send(400,"text/plain","Invalid path/name");return;}int slash=path.lastIndexOf('/');String parent=slash<=0?"/":path.substring(0,slash);String dst=parent=="/"?"/"+name:parent+"/"+name;if(!isDirectoryPath(path)&&isMP3(path)&&!isMP3(name))dst+=".mp3";if(SD.exists(dst)){webServer.send(409,"text/plain","Already exists");return;}if(path==currentTrack&&!stopAudioForStorageOperation()){webServer.send(503,"text/plain","Audio task did not stop in time");return;}if(!SD.rename(path,dst)){webServer.send(500,"text/plain","Rename failed");return;}if(currentFolder==path)currentFolder=dst;buildPlaylist();webServer.send(200,"text/plain","OK");}
 void handleCopy(){String path=normalizePath(webServer.arg("path"));String dst=normalizePath(webServer.arg("dest"));if(!safePath(path)||!safePath(dst)||path=="/"||dst=="/"||path==dst||dst.startsWith(path+"/")){webServer.send(400,"text/plain","Invalid paths");return;}if(!SD.exists(path)){webServer.send(404,"text/plain","Source missing");return;}if(!copyTree(path,dst)){webServer.send(500,"text/plain","Copy failed; destination may exist or SD may be full");return;}buildPlaylist();webServer.send(200,"text/plain","OK");}
 void handleMove(){String path=normalizePath(webServer.arg("path"));String dst=normalizePath(webServer.arg("dest"));if(!safePath(path)||!safePath(dst)||path=="/"||dst=="/"||path==dst||dst.startsWith(path+"/")){webServer.send(400,"text/plain","Invalid paths");return;}if(!SD.exists(path)||SD.exists(dst)){webServer.send(409,"text/plain","Missing source or destination exists");return;}if(path==currentTrack&&!stopAudioForStorageOperation()){webServer.send(503,"text/plain","Audio task did not stop in time");return;}if(!SD.rename(path,dst)){webServer.send(500,"text/plain","Move failed");return;}if(currentFolder==path)currentFolder="/";buildPlaylist();webServer.send(200,"text/plain","OK");}
 bool isDirectoryPath(const String& path){File f=SD.open(path);bool d=f&&f.isDirectory();if(f)f.close();return d;}
