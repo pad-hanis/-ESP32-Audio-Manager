@@ -615,7 +615,7 @@ void writeRelayMask(uint8_t activeMask)
   RelayWire.write(output);
   const uint8_t err=RelayWire.endTransmission();
   if(err==0) lastRelayOutput=output;
-  else Serial.printf("[RELAY] PCF8574 write failed: %u\\n",err);
+  else Serial.printf("[RELAY] PCF8574 write failed: %u\n",err);
 }
 
 void relaySchedulerTask(void* parameter)
