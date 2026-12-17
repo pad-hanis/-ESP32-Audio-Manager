@@ -1889,7 +1889,11 @@ void handleAlarmAdd()
   a.id=nextAlarmId;
   a.name=webServer.arg("alarmName"); a.name.trim(); if(a.name.length()>48)a.name=a.name.substring(0,48);
   a.time=webServer.arg("alarmTime");
-  a.file=normalizePath(webServer.arg("alarmFile"));
+  String requestedFile=webServer.arg("alarmFile"); requestedFile.trim();
+  a.file=requestedFile.length()?normalizePath(requestedFile):String("");
+  a.endTime=webServer.arg("relayEndTime"); a.endTime.trim();
+  a.relayMask=0;
+  for(int ri=0;ri<8;++ri){String rk="r"+String(ri);if(webServer.hasArg(rk.c_str()))a.relayMask|=(1U<<ri);}
   String schedule=webServer.arg("schedule"); schedule.toLowerCase();
   a.date=webServer.arg("alarmDate"); a.date.trim();
   a.daysMask=0;
@@ -1904,9 +1908,14 @@ void handleAlarmAdd()
   a.enabled=webServer.hasArg("alarmEnabled");
   a.lastFired="";
 
-  if(!validAlarmRecord(a)||!SD.exists(a.file)) { Serial.println("[ALARM] Invalid fields or MP3 path");webNotice="Alarm was not saved. Check the name, time, selected MP3, day/date, repeats and gain.";redirectHome();return; }
-  File f=SD.open(a.file,FILE_READ); bool isFile=f&&!f.isDirectory();if(f)f.close();if(!isFile){Serial.println("[ALARM] Selected path is not a file");webNotice="The selected path is not an MP3 file.";redirectHome();return;}
-  for(int i=0;i<alarmCount;++i)if(alarms[i].enabled&&a.enabled&&schedulesOverlap(a,alarms[i])){Serial.println("[ALARM] Conflict: another enabled alarm has the same time");webNotice="An enabled alarm already uses this time on an overlapping day/date. Change its time or days.";redirectHome();return;}
+  if(!validAlarmRecord(a)) { webNotice="برنامه ذخیره نشد؛ ساعت‌ها، فایل صوتی و بازه رله را بررسی کنید.";redirectHome();return; }
+  if(a.file.length())
+  {
+    if(!SD.exists(a.file)){webNotice="فایل صوتی انتخاب‌شده وجود ندارد.";redirectHome();return;}
+    File f=SD.open(a.file,FILE_READ); bool isFile=f&&!f.isDirectory();if(f)f.close();
+    if(!isFile){webNotice="مسیر انتخاب‌شده فایل MP3 نیست.";redirectHome();return;}
+  }
+  for(int i=0;i<alarmCount;++i)if(a.file.length()&&alarms[i].file.length()&&alarms[i].enabled&&a.enabled&&schedulesOverlap(a,alarms[i])){Serial.println("[ALARM] Conflict: another enabled alarm has the same time");webNotice="An enabled alarm already uses this time on an overlapping day/date. Change its time or days.";redirectHome();return;}
   alarms[alarmCount++]=a;
   if(!saveAlarmsToSD()){--alarmCount;Serial.println("[ALARM] Could not save to SD card");webNotice="Could not save the alarm to the SD card. Check the card.";redirectHome();return;}
   ++nextAlarmId;if(!nextAlarmId)nextAlarmId=1;
@@ -2021,7 +2030,7 @@ void handleApiAlarms()
 {
   String j="[";
   for(int i=0;i<alarmCount;++i){const AlarmItem& a=alarms[i]; if(i)j+=",";
-    j+="{\"id\":"+String(a.id)+",\"name\":\""+jsonEscape(a.name)+"\",\"time\":\""+jsonEscape(a.time)+"\",\"file\":\""+jsonEscape(a.file)+"\",\"enabled\":"+String(a.enabled?"true":"false")+",\"date\":\""+jsonEscape(a.date)+"\",\"schedule\":\""+jsonEscape(alarmScheduleText(a))+"\",\"days\":"+String(a.daysMask)+",\"repeat\":"+String(a.repeatCount)+",\"gain\":"+String(a.gain,2)+"}";
+    j+="{\"id\":"+String(a.id)+",\"name\":\""+jsonEscape(a.name)+"\",\"time\":\""+jsonEscape(a.time)+"\",\"file\":\""+jsonEscape(a.file)+"\",\"enabled\":"+String(a.enabled?"true":"false")+",\"date\":\""+jsonEscape(a.date)+"\",\"schedule\":\""+jsonEscape(alarmScheduleText(a))+"\",\"days\":"+String(a.daysMask)+",\"repeat\":"+String(a.repeatCount)+",\"gain\":"+String(a.gain,2)+",\"endTime\":\""+jsonEscape(a.endTime)+"\",\"relayMask\":"+String(a.relayMask)+"}";
   }
   j+="]"; webServer.sendHeader("Cache-Control","no-store"); webServer.send(200,"application/json; charset=utf-8",j);
 }
@@ -2151,6 +2160,8 @@ void setupWebServer()
   webServer.on("/api/list", HTTP_GET, handleApiList);
   webServer.on("/api/time", HTTP_GET, handleApiTime);
   webServer.on("/api/alarms", HTTP_GET, handleApiAlarms);
+  webServer.on("/api/relay-names", HTTP_GET, handleApiRelayNames);
+  webServer.on("/relay/names", HTTP_POST, handleRelayNamesPost);
   webServer.on("/api/mp3", HTTP_GET, handleApiMp3);
   webServer.on("/download", HTTP_GET, handleDownload);
   webServer.on("/rename", HTTP_GET, handleRename);
@@ -2365,6 +2376,14 @@ void setup()
 
   setupStorage();
   initializeAudioSubsystem();
+  alarmMutex=xSemaphoreCreateMutex();
+  RelayWire.begin(RELAY_SDA_PIN,RELAY_SCL_PIN,100000);
+  RelayWire.beginTransmission(RELAY_PCF_ADDRESS);
+  RelayWire.write((uint8_t)0xFF);
+  if(RelayWire.endTransmission()==0) lastRelayOutput=0xFF;
+  else Serial.println("[RELAY] PCF8574 not detected at 0x20");
+  if(sdReady) loadRelayNames();
+  if(alarmMutex) xTaskCreatePinnedToCore(relaySchedulerTask,"relayScheduler",4096,nullptr,2,&relayTaskHandle,0);
 
   // ----------------------------------------------------------
   // WiFi Access Point
