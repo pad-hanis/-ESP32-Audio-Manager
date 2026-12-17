@@ -1003,7 +1003,7 @@ void buildPlaylist()
   {
     Serial.print("[PLAYLIST] OPEN FAILED: ");
     Serial.println(currentFolder);
-
+    cachedCurrentFolderListJson = "[]";
     return;
   }
 
@@ -1013,7 +1013,7 @@ void buildPlaylist()
 
     Serial.print("[PLAYLIST] NOT DIRECTORY: ");
     Serial.println(currentFolder);
-
+    cachedCurrentFolderListJson = "[]";
     return;
   }
 
@@ -1075,7 +1075,12 @@ void buildPlaylist()
   Serial.println("[PLAYLIST] ----------------------");
 
   if (playlistCount > 0)
+  {
     currentIndex = 0;
+    if (currentTrack.length())
+      for (int i = 0; i < playlistCount; ++i)
+        if (playlist[i] == currentTrack) { currentIndex = i; break; }
+  }
 
   // فهرست پوشه جاری در زمان تغییرات ساخته می‌شود؛ باز کردن تب فایل‌ها
   // دیگر باعث اسکن کامل SD و نگه‌داشتن قفل هنگام پخش نمی‌شود.
@@ -1824,7 +1829,7 @@ void handleUploadChunk()
   if (upload.status == UPLOAD_FILE_START)
   {
     uploadRequestOffset = (uint32_t)strtoul(webServer.arg("offset").c_str(), nullptr, 10);
-    uploadTotalBytes = (uint32_t)strtoul(webServer.arg("total").c_str(), nullptr, 10);
+    uint32_t requestTotalBytes = (uint32_t)strtoul(webServer.arg("total").c_str(), nullptr, 10);
     uploadRequestExpectedBytes = (uint32_t)strtoul(webServer.arg("chunk").c_str(), nullptr, 10);
     uploadRequestBytesWritten = 0;
 
@@ -1846,6 +1851,7 @@ void handleUploadChunk()
       uploadActive = true;
       uploadWriteFailed = false;
       uploadBytesWritten = 0;
+      uploadTotalBytes = requestTotalBytes;
       uploadSessionFilename = filename;
       uploadFinalPath = currentFolder == "/" ? "/" + filename : currentFolder + "/" + filename;
       uploadTempPath = uploadFinalPath + ".uploading";
@@ -1886,7 +1892,7 @@ void handleUploadChunk()
       if (!uploadActive || uploadWriteFailed ||
           filename != uploadSessionFilename ||
           uploadRequestOffset != uploadBytesWritten ||
-          uploadTotalBytes == 0)
+          requestTotalBytes != uploadTotalBytes || uploadTotalBytes == 0)
       {
         uploadWriteFailed = true;
         webNotice = "ترتیب قطعه‌های بارگذاری معتبر نیست.";
@@ -2032,8 +2038,54 @@ void handleUploadFinish()
     Serial.printf("[UPLOAD] READY: %s (%lu bytes)\n",
                   uploadFinalPath.c_str(), (unsigned long)uploadBytesWritten);
     webNotice = "بارگذاری فایل با موفقیت انجام شد.";
-    buildPlaylist();
-    rebuildMp3PathsCache();
+
+    // فقط حافظه‌های موقت به‌روزرسانی می‌شوند؛ اسکن بازگشتی کل کارت SD
+    // در پایان آپلود حذف شده تا همان لحظه باعث مکث پخش نشود.
+    String itemJson = "\"" + jsonEscape(uploadFinalPath) + "\"";
+    if (cachedMp3PathsJson.indexOf(itemJson) < 0)
+    {
+      if (cachedMp3PathsJson == "[]") cachedMp3PathsJson = "[" + itemJson + "]";
+      else
+      {
+        if (cachedMp3PathsJson.endsWith("]")) cachedMp3PathsJson.remove(cachedMp3PathsJson.length() - 1);
+        cachedMp3PathsJson += "," + itemJson + "]";
+      }
+    }
+
+    int slash = uploadFinalPath.lastIndexOf('/');
+    String uploadedParent = slash <= 0 ? "/" : uploadFinalPath.substring(0, slash);
+    if (uploadedParent == currentFolder)
+    {
+      bool existsInPlaylist = false;
+      for (int i = 0; i < playlistCount; ++i)
+        if (playlist[i] == uploadFinalPath) { existsInPlaylist = true; break; }
+
+      if (!existsInPlaylist && playlistCount < MAX_PLAYLIST)
+      {
+        playlist[playlistCount++] = uploadFinalPath;
+        sortPlaylist();
+      }
+
+      if (currentTrack.length())
+        for (int i = 0; i < playlistCount; ++i)
+          if (playlist[i] == currentTrack) { currentIndex = i; break; }
+
+      int uploadedIndex = -1;
+      for (int i = 0; i < playlistCount; ++i)
+        if (playlist[i] == uploadFinalPath) { uploadedIndex = i; break; }
+
+      if (cachedCurrentFolderListJson.length() > 2)
+        cachedCurrentFolderListJson.remove(cachedCurrentFolderListJson.length() - 1);
+      else
+        cachedCurrentFolderListJson = "[";
+
+      if (cachedCurrentFolderListJson.length() > 1)
+        cachedCurrentFolderListJson += ",";
+      cachedCurrentFolderListJson += "{\"n\":\"" + jsonEscape(getFileName(uploadFinalPath)) +
+        "\",\"d\":false,\"s\":" + String(uploadTotalBytes) +
+        ",\"i\":" + String(uploadedIndex) +
+        ",\"p\":\"" + jsonEscape(uploadFinalPath) + "\"}]";
+    }
   }
   giveUploadSdLock();
 
@@ -2064,10 +2116,7 @@ void handleUploadCancel()
 // UPLOAD RESPONSE
 // ============================================================
 
-void handleUploadDone()
-{
-  redirectHome();
-}
+
 
 void handleClockPost()
 {
