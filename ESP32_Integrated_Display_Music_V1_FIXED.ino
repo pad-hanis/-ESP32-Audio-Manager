@@ -279,11 +279,13 @@ QueueHandle_t audioCommandQueue = nullptr;
 SemaphoreHandle_t audioCommandAck = nullptr;
 SemaphoreHandle_t sdMutex = nullptr;
 TaskHandle_t controlTaskHandle = nullptr;
+TaskHandle_t webTaskHandle = nullptr;
 TaskHandle_t audioTaskHandle = nullptr;
 
 bool queueAudioCommand(const AudioCommand& command, uint32_t waitMs=0);
 bool stopAudioForStorageOperation();
 void controlTask(void* parameter);
+void webTask(void* parameter);
 void audioTask(void* parameter);
 void nextTrack();
 void previousTrack();
@@ -2460,13 +2462,24 @@ void serviceAudio()
 }
 
 
+// وب‌سرور در Task مستقل اجرا می‌شود تا پردازش درخواست‌های HTTP
+// از حلقه کنترل جوی‌استیک و زمان‌بندی جدا بماند.
+void webTask(void* parameter)
+{
+  (void)parameter;
+  for(;;)
+  {
+    webServer.handleClient();
+    vTaskDelay(pdMS_TO_TICKS(1));
+  }
+}
+
 void controlTask(void* parameter)
 {
   for(;;)
   {
-    // Dispatch HTTP first. Only SD-backed route wrappers acquire sdMutex;
-    // volume, playback, status and tab-navigation requests do not block audio.
-    webServer.handleClient();
+    // فقط در صورت شکست ساخت Web Task، وب‌سرور موقتاً از این Task سرویس می‌گیرد.
+    if(!webTaskHandle) webServer.handleClient();
 
     if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);
     processJoystick();
@@ -2603,11 +2616,16 @@ void setup()
   setupWebServer();
 
   Serial.println();
-  Serial.println("[READY] Control task: Core 0 | High-priority audio task: Core 1");
+  Serial.println("[READY] Web task: Core 0 | Control task: Core 0 | High-priority audio task: Core 1");
   if(audioCommandQueue&&audioCommandAck&&sdMutex)
   {
     BaseType_t audioOk=xTaskCreatePinnedToCore(audioTask,"audioTask",8192,nullptr,4,&audioTaskHandle,1);
     if(audioOk!=pdPASS){audioTaskHandle=nullptr;Serial.println("[RTOS] ERROR: audio task creation failed; loop fallback will be used");}
+
+    // وب‌سرور اول ساخته می‌شود؛ در صورت شکست، controlTask مسیر جایگزین دارد.
+    BaseType_t webOk=xTaskCreatePinnedToCore(webTask,"webTask",8192,nullptr,1,&webTaskHandle,0);
+    if(webOk!=pdPASS){webTaskHandle=nullptr;Serial.println("[RTOS] ERROR: web task creation failed; control task fallback enabled");}
+
     BaseType_t controlOk=xTaskCreatePinnedToCore(controlTask,"controlTask",8192,nullptr,2,&controlTaskHandle,0);
     if(controlOk!=pdPASS)Serial.println("[RTOS] ERROR: control task creation failed");
   }
