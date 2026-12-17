@@ -615,6 +615,13 @@ bool stopAudioForStorageOperation()
 void startAlarmPlayback(const AlarmItem& a)
 {
   if(!a.file.length()) return;
+  if(xPortGetCoreID()!=1)
+  {
+    AudioCommand c={}; c.type=AC_ALARM; c.gain=a.gain; c.repeats=a.repeatCount;
+    snprintf(c.path,sizeof(c.path),"%s",a.file.c_str());
+    if(!queueAudioCommand(c)) Serial.println("[AUDIO] Alarm command queue full");
+    return;
+  }
   if(uploadActive||!safePath(a.file)||!isMP3(a.file)||!SD.exists(a.file)){Serial.printf("[ALARM] Missing audio for alarm %lu\n",(unsigned long)a.id);return;}
   volumeBeforeAlarm=volumeGain;volumeGain=a.gain;alarmPlaybackPath=a.file;alarmRepeatsRemaining=a.repeatCount;activeAlarmId=a.id;alarmPlaybackActive=true;
   Serial.printf("[ALARM] Firing id=%lu name=%s repeat=%u gain=%.2f\n",(unsigned long)a.id,a.name.c_str(),a.repeatCount,a.gain);
@@ -2392,7 +2399,51 @@ void processJoystick(){
 #endif
 }
 
-void serviceAudio(){
+void processAudioCommands()
+{
+  if(!audioCommandQueue) return;
+  AudioCommand c;
+  uint8_t processed=0;
+  while(processed<8 && xQueueReceive(audioCommandQueue,&c,0)==pdTRUE)
+  {
+    switch(c.type)
+    {
+      case AC_PLAY:
+        if(paused){if(audioOutput&&audioOutput->begin()){paused=false;playing=true;}}
+        else if(!playing) playCurrent();
+        break;
+      case AC_PAUSE:
+        if(playing&&mp3){if(audioOutput)audioOutput->stop();paused=true;playing=false;}
+        break;
+      case AC_STOP: stopAudio(); break;
+      case AC_NEXT: nextTrack(); break;
+      case AC_PREVIOUS: previousTrack(); break;
+      case AC_PLAY_INDEX:
+        if(c.value>=0&&c.value<playlistCount){currentIndex=c.value;playCurrent();}
+        break;
+      case AC_SEEK:
+        if(c.path[0]) startTrack(String(c.path),c.bytePosition);
+        break;
+      case AC_TOGGLE:
+        if(playing&&mp3){if(audioOutput)audioOutput->stop();paused=true;playing=false;}
+        else if(paused){if(audioOutput&&audioOutput->begin()){paused=false;playing=true;}}
+        else if(currentIndex>=0&&currentIndex<playlistCount)playCurrent();
+        break;
+      case AC_ALARM:
+        volumeBeforeAlarm=volumeGain;volumeGain=c.gain;alarmPlaybackPath=String(c.path);
+        alarmRepeatsRemaining=c.repeats;activeAlarmId=0;alarmPlaybackActive=true;
+        if(!startTrack(alarmPlaybackPath)){alarmPlaybackActive=false;alarmRepeatsRemaining=0;volumeGain=volumeBeforeAlarm;}
+        break;
+    }
+    if(c.acknowledge && audioCommandAck)xSemaphoreGive(audioCommandAck);
+    ++processed;
+  }
+}
+
+void serviceAudio()
+{
+  if(sdMutex && xSemaphoreTake(sdMutex,pdMS_TO_TICKS(40))!=pdTRUE) return;
+  processAudioCommands();
   if(volumeChangePending){volumeGain=requestedVolumeGain;if(audioOutput)audioOutput->SetGain(volumeGain);volumeChangePending=false;}
   if(eqChangePending){eqBass=requestedBass;eqMid=requestedMid;eqTreble=requestedTreble;if(audioOutput)audioOutput->SetEQ(eqBass,eqMid,eqTreble);eqChangePending=false;saveEQSettings();}
   if(!uploadActive&&playing&&!paused&&mp3){
@@ -2405,8 +2456,7 @@ void serviceAudio(){
       }else stopAudio(true);
     }else if(!mp3->loop()){audioRecoveryUsed=false;trackFinished();}
   }
-  checkAlarms();
-  if(rtcAvailable&&millis()-lastRtcRefresh>60000){lastRtcRefresh=millis();DateTime rt=rtc.now();setSystemClockFromDateTime(rt);clockValid=true;}
+  if(sdMutex)xSemaphoreGive(sdMutex);
 }
 
 
