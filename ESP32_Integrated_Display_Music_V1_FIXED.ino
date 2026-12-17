@@ -2530,10 +2530,7 @@ void setup()
 
 void loop()
 {
+  // loopTask به‌صورت پیش‌فرض روی Core 1 اجرا می‌شود؛ مالک decoder و I2S.
   serviceAudio();
-  webServer.handleClient();
-  processJoystick();
-  serviceAudio();
-  // Keep the decoder responsive; yield only briefly for Wi-Fi/RTOS tasks.
   delay(0);
 }
