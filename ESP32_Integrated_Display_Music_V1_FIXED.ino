@@ -2406,7 +2406,6 @@ void setupTft()
 
 void handleFolderLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleFolder();if(sdMutex)xSemaphoreGive(sdMutex);}
 void handleDeleteLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleDelete();if(sdMutex)xSemaphoreGive(sdMutex);}
-void handleUploadLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleUpload();if(sdMutex)xSemaphoreGive(sdMutex);}
 
 void handleAlarmAddLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleAlarmAdd();if(sdMutex)xSemaphoreGive(sdMutex);}
 void handleAlarmDeleteLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleAlarmDelete();if(sdMutex)xSemaphoreGive(sdMutex);}
