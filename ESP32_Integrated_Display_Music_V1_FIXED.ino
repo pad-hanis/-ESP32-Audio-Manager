@@ -704,17 +704,32 @@ void handleRelayNamesPost()
 void checkAlarms()
 {
   if(!clockValid||uploadActive||millis()-lastAlarmPollMs<250)return;
-  lastAlarmPollMs=millis(); struct tm t; if(!getClockFields(t))return;
-  String key=currentMinuteKey(t); if(key==lastSchedulerMinute)return; lastSchedulerMinute=key;
-  String today=dateKey(t.tm_year+1900,t.tm_mon+1,t.tm_mday),hhmm=key.substring(11,16); int dow=(t.tm_wday+1)%7;
+  lastAlarmPollMs=millis();
+  struct tm t;
+  if(!getClockFields(t))return;
+  if(alarmMutex && xSemaphoreTake(alarmMutex,pdMS_TO_TICKS(100))!=pdTRUE)return;
+  String key=currentMinuteKey(t);
+  if(key==lastSchedulerMinute){if(alarmMutex)xSemaphoreGive(alarmMutex);return;}
+  lastSchedulerMinute=key;
+  String today=dateKey(t.tm_year+1900,t.tm_mon+1,t.tm_mday);
+  String hhmm=key.substring(11,16);
+  int dow=(t.tm_wday+1)%7;
+  AlarmItem toPlay;
+  bool shouldPlay=false;
   for(int i=0;i<alarmCount;++i)
   {
-    AlarmItem& a=alarms[i]; if(!a.enabled||a.time!=hhmm||a.lastFired==key)continue;
-    bool match=a.date.length()?(a.date==today):((a.daysMask&(1U<<dow))!=0); if(!match)continue;
-    a.lastFired=key; if(a.date.length() && !a.relayMask)a.enabled=false;
+    AlarmItem& item=alarms[i];
+    if(!item.enabled||item.time!=hhmm||item.lastFired==key)continue;
+    bool match=item.date.length()?(item.date==today):((item.daysMask&(1U<<dow))!=0);
+    if(!match)continue;
+    item.lastFired=key;
+    if(item.date.length() && !item.relayMask)item.enabled=false;
     if(!saveAlarmsToSD())Serial.println("[ALARM] Warning: could not save firing marker");
-    if(a.file.length()) startAlarmPlayback(a); break;
+    if(item.file.length()){toPlay=item;shouldPlay=true;}
+    break;
   }
+  if(alarmMutex)xSemaphoreGive(alarmMutex);
+  if(shouldPlay)startAlarmPlayback(toPlay);
 }
 
 // ============================================================
@@ -1919,8 +1934,10 @@ void handleAlarmAdd()
     if(!isFile){webNotice="مسیر انتخاب‌شده فایل MP3 نیست.";redirectHome();return;}
   }
   for(int i=0;i<alarmCount;++i)if(a.file.length()&&alarms[i].file.length()&&alarms[i].enabled&&a.enabled&&schedulesOverlap(a,alarms[i])){Serial.println("[ALARM] Conflict: another enabled alarm has the same time");webNotice="An enabled alarm already uses this time on an overlapping day/date. Change its time or days.";redirectHome();return;}
+  if(alarmMutex)xSemaphoreTake(alarmMutex,portMAX_DELAY);
   alarms[alarmCount++]=a;
-  if(!saveAlarmsToSD()){--alarmCount;Serial.println("[ALARM] Could not save to SD card");webNotice="Could not save the alarm to the SD card. Check the card.";redirectHome();return;}
+  if(!saveAlarmsToSD()){--alarmCount;if(alarmMutex)xSemaphoreGive(alarmMutex);Serial.println("[ALARM] Could not save to SD card");webNotice="Could not save the alarm to the SD card. Check the card.";redirectHome();return;}
+  if(alarmMutex)xSemaphoreGive(alarmMutex);
   ++nextAlarmId;if(!nextAlarmId)nextAlarmId=1;
   Serial.printf("[ALARM] Added id=%lu at %s\n",(unsigned long)a.id,a.time.c_str());
   webNotice="Alarm saved successfully.";
@@ -1932,9 +1949,11 @@ void handleAlarmDelete()
   uint32_t id=(uint32_t)webServer.arg("id").toInt();int ix=findAlarmIndex(id);
   if(ix<0){redirectHome();return;}
   if(alarmPlaybackActive&&activeAlarmId==id)stopAudio();
+  if(alarmMutex)xSemaphoreTake(alarmMutex,portMAX_DELAY);
   AlarmItem removed=alarms[ix];
   for(int i=ix;i<alarmCount-1;++i)alarms[i]=alarms[i+1];--alarmCount;
   if(!saveAlarmsToSD()){for(int i=alarmCount;i>ix;--i)alarms[i]=alarms[i-1];alarms[ix]=removed;++alarmCount;Serial.println("[ALARM] Delete save failed");webNotice="Could not save the deletion to SD card.";}else webNotice="Alarm deleted.";
+  if(alarmMutex)xSemaphoreGive(alarmMutex);
   redirectHome();
 }
 
@@ -1942,9 +1961,11 @@ void handleAlarmToggle()
 {
   uint32_t id=(uint32_t)webServer.arg("id").toInt();int ix=findAlarmIndex(id);
   if(ix<0){redirectHome();return;}
+  if(alarmMutex)xSemaphoreTake(alarmMutex,portMAX_DELAY);
   bool old=alarms[ix].enabled;alarms[ix].enabled=!old;
   if(alarms[ix].enabled){for(int i=0;i<alarmCount;++i){if(i!=ix&&alarms[i].enabled&&schedulesOverlap(alarms[ix],alarms[i])){alarms[ix].enabled=old;Serial.println("[ALARM] Cannot enable: schedule conflict");webNotice="Cannot enable: another enabled alarm has the same time on an overlapping day/date.";redirectHome();return;}}}
   if(!saveAlarmsToSD()){alarms[ix].enabled=old;Serial.println("[ALARM] Toggle save failed");webNotice="Could not save this alarm change to SD card.";}else webNotice=alarms[ix].enabled?"Alarm enabled.":"Alarm disabled.";
+  if(alarmMutex)xSemaphoreGive(alarmMutex);
   redirectHome();
 }
 
