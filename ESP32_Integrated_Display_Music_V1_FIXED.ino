@@ -46,6 +46,9 @@ WebServer webServer(80);
 #define SD_MOSI  23
 
 bool sdReady = false;
+uint32_t sdTotalMiBCached = 0;
+uint32_t sdUsedMiBCached = 0;
+String cachedMp3PathsJson = "[]";
 File uploadFile;
 bool musicUiVisible = false;
 
@@ -60,8 +63,12 @@ void setupStorage()
     return;
   }
   sdReady = true;
-  Serial.printf("[SD] READY | card: %llu MB\n",
-    (unsigned long long)(SD.cardSize() / (1024ULL * 1024ULL)));
+  sdTotalMiBCached = (uint32_t)(SD.totalBytes() / 1048576ULL);
+  sdUsedMiBCached = (uint32_t)(SD.usedBytes() / 1048576ULL);
+  Serial.printf("[SD] READY | card: %llu MB | total=%lu MB used=%lu MB\n",
+    (unsigned long long)(SD.cardSize() / (1024ULL * 1024ULL)),
+    (unsigned long)sdTotalMiBCached,
+    (unsigned long)sdUsedMiBCached);
 }
 
 // ==================== AUDIO PLAYER SUBSYSTEM ====================
@@ -281,6 +288,7 @@ void audioTask(void* parameter);
 void nextTrack();
 void previousTrack();
 void playCurrent();
+void rebuildMp3PathsCache();
 bool startTrack(String path, uint32_t seekByte = 0);
 void stopAudio(bool preserveAlarmState = false);
 
@@ -1721,6 +1729,7 @@ void handleDelete()
   }
 
   buildPlaylist();
+  rebuildMp3PathsCache();
 
   redirectHome();
 }
@@ -1848,6 +1857,7 @@ void handleUpload()
 
     uploadActive = false;
     buildPlaylist();
+    rebuildMp3PathsCache();
   }
   else if (upload.status == UPLOAD_FILE_ABORTED)
   {
@@ -1998,8 +2008,8 @@ void handleApiStatus()
     ",\"durationMs\":" + String(trackDurationMs) +
     ",\"bass\":" + String(eqBass,1) + ",\"mid\":" + String(eqMid,1) + ",\"treble\":" + String(eqTreble,1) +
     ",\"upload\":" + String(uploadActive ? "true" : "false") +
-    ",\"sdTotal\":" + String((uint32_t)(SD.totalBytes() / 1048576ULL)) +
-    ",\"sdUsed\":" + String((uint32_t)(SD.usedBytes() / 1048576ULL)) + "}";
+    ",\"sdTotal\":" + String(sdTotalMiBCached) +
+    ",\"sdUsed\":" + String(sdUsedMiBCached) + "}";
   webServer.sendHeader("Cache-Control", "no-store");
   webServer.send(200, "application/json; charset=utf-8", j);
 }
@@ -2054,7 +2064,22 @@ void appendMp3PathsJson(String& out, const String& folder, int depth, bool& firs
   if(depth>5)return; File dir=SD.open(folder); if(!dir||!dir.isDirectory()){if(dir)dir.close();return;}
   File e; while((e=dir.openNextFile())){String n=getFileName(e.name());bool isDir=e.isDirectory();String p=(folder=="/")?"/"+n:folder+"/"+n;e.close();if(n.indexOf("..")>=0||n.endsWith(".tmp"))continue;if(isDir)appendMp3PathsJson(out,p,depth+1,first);else if(isMP3(n)&&safePath(p)){if(!first)out+=",";first=false;out+="\""+jsonEscape(p)+"\"";}}dir.close();
 }
-void handleApiMp3(){String j="[";bool first=true;appendMp3PathsJson(j,"/",0,first);j+="]";webServer.send(200,"application/json; charset=utf-8",j);}
+
+// Recursive SD enumeration happens at boot and after file mutations, not
+// while the user is simply opening the alarms tab.
+void rebuildMp3PathsCache()
+{
+  if(!sdReady){cachedMp3PathsJson="[]";return;}
+  String j="[";
+  bool first=true;
+  appendMp3PathsJson(j,"/",0,first);
+  j+="]";
+  cachedMp3PathsJson=j;
+}
+void handleApiMp3()
+{
+  webServer.send(200,"application/json; charset=utf-8",cachedMp3PathsJson);
+}
 
 bool validFolderName(String n)
 {
@@ -2069,7 +2094,7 @@ void handleMakeFolder()
   String path=(currentFolder=="/")?"/"+n:currentFolder+"/"+n;
   if(SD.exists(path)){webServer.send(409,"text/plain","Already exists");return;}
   if(!SD.mkdir(path)){webServer.send(500,"text/plain","mkdir failed");return;}
-  buildPlaylist();webServer.send(200,"text/plain","OK");
+  buildPlaylist();rebuildMp3PathsCache();webServer.send(200,"text/plain","OK");
 }
 void handleRemoveFolder()
 {
@@ -2078,7 +2103,7 @@ void handleRemoveFolder()
   File d=SD.open(path);if(!d||!d.isDirectory()){if(d)d.close();webServer.send(400,"text/plain","Not a directory");return;}
   File e=d.openNextFile();if(e){e.close();d.close();webServer.send(409,"text/plain","Directory not empty");return;}d.close();
   if(!SD.rmdir(path)){webServer.send(500,"text/plain","rmdir failed");return;}
-  if(currentFolder==path)currentFolder="/";buildPlaylist();webServer.send(200,"text/plain","OK");
+  if(currentFolder==path)currentFolder="/";buildPlaylist();rebuildMp3PathsCache();webServer.send(200,"text/plain","OK");
 }
 
 bool validFolderName(String n);
@@ -2090,9 +2115,9 @@ bool copyTree(const String& src,const String& dst,int depth=0){
   in.close();if(!SD.mkdir(dst))return false;File dir=SD.open(src);if(!dir)return false;File e;while((e=dir.openNextFile())){String n=getFileName(e.name());bool childDir=e.isDirectory();e.close();String a=src=="/"?"/"+n:src+"/"+n;String b=dst=="/"?"/"+n:dst+"/"+n;if(!childDir&&!isMP3(n))continue;if(!copyTree(a,b,depth+1)){dir.close();return false;}}dir.close();return true;
 }
 void handleDownload(){String path=normalizePath(webServer.arg("path"));if(!safePath(path)||!SD.exists(path)){webServer.send(404,"text/plain","Not found");return;}File f=SD.open(path,FILE_READ);if(!f||f.isDirectory()){if(f)f.close();webServer.send(400,"text/plain","File required");return;}String name=getFileName(path);webServer.sendHeader("Content-Disposition","attachment; filename=\""+name+"\"");webServer.streamFile(f,"application/octet-stream");f.close();}
-void handleRename(){String path=normalizePath(webServer.arg("path"));String name=webServer.arg("name");name.trim();if(!safePath(path)||path=="/"||!SD.exists(path)||!validFolderName(name)){webServer.send(400,"text/plain","Invalid path/name");return;}int slash=path.lastIndexOf('/');String parent=slash<=0?"/":path.substring(0,slash);String dst=parent=="/"?"/"+name:parent+"/"+name;if(!isDirectoryPath(path)&&isMP3(path)&&!isMP3(name))dst+=".mp3";if(SD.exists(dst)){webServer.send(409,"text/plain","Already exists");return;}if(path==currentTrack&&!stopAudioForStorageOperation()){webServer.send(503,"text/plain","Audio task did not stop in time");return;}if(!SD.rename(path,dst)){webServer.send(500,"text/plain","Rename failed");return;}if(currentFolder==path)currentFolder=dst;buildPlaylist();webServer.send(200,"text/plain","OK");}
-void handleCopy(){String path=normalizePath(webServer.arg("path"));String dst=normalizePath(webServer.arg("dest"));if(!safePath(path)||!safePath(dst)||path=="/"||dst=="/"||path==dst||dst.startsWith(path+"/")){webServer.send(400,"text/plain","Invalid paths");return;}if(!SD.exists(path)){webServer.send(404,"text/plain","Source missing");return;}if(!copyTree(path,dst)){webServer.send(500,"text/plain","Copy failed; destination may exist or SD may be full");return;}buildPlaylist();webServer.send(200,"text/plain","OK");}
-void handleMove(){String path=normalizePath(webServer.arg("path"));String dst=normalizePath(webServer.arg("dest"));if(!safePath(path)||!safePath(dst)||path=="/"||dst=="/"||path==dst||dst.startsWith(path+"/")){webServer.send(400,"text/plain","Invalid paths");return;}if(!SD.exists(path)||SD.exists(dst)){webServer.send(409,"text/plain","Missing source or destination exists");return;}if(path==currentTrack&&!stopAudioForStorageOperation()){webServer.send(503,"text/plain","Audio task did not stop in time");return;}if(!SD.rename(path,dst)){webServer.send(500,"text/plain","Move failed");return;}if(currentFolder==path)currentFolder="/";buildPlaylist();webServer.send(200,"text/plain","OK");}
+void handleRename(){String path=normalizePath(webServer.arg("path"));String name=webServer.arg("name");name.trim();if(!safePath(path)||path=="/"||!SD.exists(path)||!validFolderName(name)){webServer.send(400,"text/plain","Invalid path/name");return;}int slash=path.lastIndexOf('/');String parent=slash<=0?"/":path.substring(0,slash);String dst=parent=="/"?"/"+name:parent+"/"+name;if(!isDirectoryPath(path)&&isMP3(path)&&!isMP3(name))dst+=".mp3";if(SD.exists(dst)){webServer.send(409,"text/plain","Already exists");return;}if(path==currentTrack&&!stopAudioForStorageOperation()){webServer.send(503,"text/plain","Audio task did not stop in time");return;}if(!SD.rename(path,dst)){webServer.send(500,"text/plain","Rename failed");return;}if(currentFolder==path)currentFolder=dst;buildPlaylist();rebuildMp3PathsCache();webServer.send(200,"text/plain","OK");}
+void handleCopy(){String path=normalizePath(webServer.arg("path"));String dst=normalizePath(webServer.arg("dest"));if(!safePath(path)||!safePath(dst)||path=="/"||dst=="/"||path==dst||dst.startsWith(path+"/")){webServer.send(400,"text/plain","Invalid paths");return;}if(!SD.exists(path)){webServer.send(404,"text/plain","Source missing");return;}if(!copyTree(path,dst)){webServer.send(500,"text/plain","Copy failed; destination may exist or SD may be full");return;}buildPlaylist();rebuildMp3PathsCache();webServer.send(200,"text/plain","OK");}
+void handleMove(){String path=normalizePath(webServer.arg("path"));String dst=normalizePath(webServer.arg("dest"));if(!safePath(path)||!safePath(dst)||path=="/"||dst=="/"||path==dst||dst.startsWith(path+"/")){webServer.send(400,"text/plain","Invalid paths");return;}if(!SD.exists(path)||SD.exists(dst)){webServer.send(409,"text/plain","Missing source or destination exists");return;}if(path==currentTrack&&!stopAudioForStorageOperation()){webServer.send(503,"text/plain","Audio task did not stop in time");return;}if(!SD.rename(path,dst)){webServer.send(500,"text/plain","Move failed");return;}if(currentFolder==path)currentFolder="/";buildPlaylist();rebuildMp3PathsCache();webServer.send(200,"text/plain","OK");}
 bool isDirectoryPath(const String& path){File f=SD.open(path);bool d=f&&f.isDirectory();if(f)f.close();return d;}
 
 void handleNotFound()
@@ -2273,7 +2298,11 @@ void initializeAudioSubsystem(){
   Serial.printf("[JOY] Calibrated X=%d Y=%d\n",joyCenterX,joyCenterY);
 #endif
   currentFolder="/";
-  if(sdReady) buildPlaylist();
+  if(sdReady)
+  {
+    buildPlaylist();
+    rebuildMp3PathsCache();
+  }
   if(playlistCount>0) currentIndex=0;
   Serial.printf("[AUDIO] I2S pins BCLK=%d LRC=%d DOUT=%d | %d MP3 files\n",I2S_BCLK,I2S_LRC,I2S_DOUT,playlistCount);
 }
