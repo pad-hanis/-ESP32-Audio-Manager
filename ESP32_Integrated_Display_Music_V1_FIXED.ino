@@ -242,7 +242,7 @@ bool audioRecoveryStartInProgress = false;
 // Optional analog joystick defaults; change these pins to match the wiring.
 #define JOY_X_PIN 34
 #define JOY_Y_PIN 35
-#define JOY_SW_PIN 33
+#define JOY_SW_PIN 4
 #define JOY_ENABLED 1
 // Joystick calibration and hysteresis. The stick must move clearly away from
 // center before an action is triggered, and return near center before re-arming.
@@ -1172,7 +1172,7 @@ const char INDEX_HTML[] PROGMEM = R"esp32html(
   <section id="today" class="pg"><article class="card"><h2>برنامه امروز</h2><p id="tdate" class="muted"></p><div id="tlist"><div class="banner">برنامه امروز تا زمان اضافه شدن زمان‌بند واقعی و API ساعت در فریمور قابل محاسبه نیست.</div></div></article></section>
   <section id="settings" class="pg">
     <article class="card"><h2>اطلاعات دستگاه</h2><dl id="sinfo" class="sys"></dl></article>
-    <article class="card"><h2>کنترل جوی‌استیک</h2><p class="note">ورودی آنالوگ: X=GPIO34، Y=GPIO35، کلید=GPIO33. بالا/پایین: آهنگ قبلی/بعدی؛ چپ/راست: کاهش/افزایش نرم صدا؛ کلیک کوتاه: پخش/مکث؛ نگه‌داشتن کلید: باز/بستن منوی موسیقی روی TFT. در منوی TFT بالا/پایین آهنگ را انتخاب می‌کند و کلیک آن را پخش می‌کند.</p><div class="settingrow"><span>جوی‌استیک</span><strong>فعال در فریمور (پایه‌های قابل تنظیم)</strong></div><div class="settingrow"><span>حرکت چپ/راست</span><strong>بالا/پایین: قبلی/بعدی · چپ/راست: ولوم</strong></div><div class="settingrow"><span>کلید</span><strong>کلیک: پخش/مکث · نگه‌داشتن: منوی TFT</strong></div></article>
+    <article class="card"><h2>کنترل جوی‌استیک</h2><p class="note">ورودی آنالوگ: X=GPIO34، Y=GPIO35، کلید=GPIO4. بالا/پایین: آهنگ قبلی/بعدی؛ چپ/راست: کاهش/افزایش نرم صدا؛ کلیک کوتاه: پخش/مکث؛ نگه‌داشتن کلید: باز/بستن منوی موسیقی روی TFT. در منوی TFT بالا/پایین آهنگ را انتخاب می‌کند و کلیک آن را پخش می‌کند.</p><div class="settingrow"><span>جوی‌استیک</span><strong>فعال در فریمور (پایه‌های قابل تنظیم)</strong></div><div class="settingrow"><span>حرکت چپ/راست</span><strong>بالا/پایین: قبلی/بعدی · چپ/راست: ولوم</strong></div><div class="settingrow"><span>کلید</span><strong>کلیک: پخش/مکث · نگه‌داشتن: منوی TFT</strong></div></article>
     <article class="card"><h2>تنظیم سریع</h2><p class="muted small">این عمل صدا را روی ۲۵٪ تنظیم می‌کند و حالت پخش را به «یک‌بار» برمی‌گرداند.</p><button id="reset" class="primary">بازگردانی تنظیم پخش</button></article>
   </section>
   <div class="footnote">PADHANIS AUDIO · ESP32 LOCAL WEB INTERFACE</div>
