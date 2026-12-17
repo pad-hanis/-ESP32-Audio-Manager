@@ -2375,7 +2375,9 @@ void processAudioCommands()
 
 void serviceAudio()
 {
-  if(sdMutex && xSemaphoreTake(sdMutex,pdMS_TO_TICKS(40))!=pdTRUE) return;
+  // Keep a failed SD-lock attempt short: the dedicated audio task retries
+  // on its next 1 ms cycle instead of pausing decoder service for 40 ms.
+  if(sdMutex && xSemaphoreTake(sdMutex,pdMS_TO_TICKS(2))!=pdTRUE) return;
   processAudioCommands();
   if(volumeChangePending){volumeGain=requestedVolumeGain;if(audioOutput)audioOutput->SetGain(volumeGain);volumeChangePending=false;}
   if(eqChangePending){eqBass=requestedBass;eqMid=requestedMid;eqTreble=requestedTreble;if(audioOutput)audioOutput->SetEQ(eqBass,eqMid,eqTreble);eqChangePending=false;saveEQSettings();}
