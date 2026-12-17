@@ -1838,7 +1838,9 @@ void handleUploadChunk()
     if (!isMP3(filename) || filename.length() < 5 ||
         filename.indexOf("..") >= 0 || filename.indexOf('/') >= 0 ||
         filename.indexOf('\\') >= 0 || uploadTotalBytes == 0 ||
-        uploadRequestExpectedBytes == 0)
+        requestTotalBytes == 0 || uploadRequestExpectedBytes == 0 ||
+        uploadRequestOffset > requestTotalBytes ||
+        uploadRequestExpectedBytes > requestTotalBytes - uploadRequestOffset)
     {
       uploadWriteFailed = true;
       if (uploadRequestOffset == 0) uploadActive = false;
@@ -2074,17 +2076,21 @@ void handleUploadFinish()
       for (int i = 0; i < playlistCount; ++i)
         if (playlist[i] == uploadFinalPath) { uploadedIndex = i; break; }
 
-      if (cachedCurrentFolderListJson.length() > 2)
-        cachedCurrentFolderListJson.remove(cachedCurrentFolderListJson.length() - 1);
-      else
-        cachedCurrentFolderListJson = "[";
+      String uploadedPathToken = "\"p\":\"" + jsonEscape(uploadFinalPath) + "\"";
+      if (cachedCurrentFolderListJson.indexOf(uploadedPathToken) < 0)
+      {
+        if (cachedCurrentFolderListJson.length() > 2)
+          cachedCurrentFolderListJson.remove(cachedCurrentFolderListJson.length() - 1);
+        else
+          cachedCurrentFolderListJson = "[";
 
-      if (cachedCurrentFolderListJson.length() > 1)
-        cachedCurrentFolderListJson += ",";
-      cachedCurrentFolderListJson += "{\"n\":\"" + jsonEscape(getFileName(uploadFinalPath)) +
-        "\",\"d\":false,\"s\":" + String(uploadTotalBytes) +
-        ",\"i\":" + String(uploadedIndex) +
-        ",\"p\":\"" + jsonEscape(uploadFinalPath) + "\"}]";
+        if (cachedCurrentFolderListJson.length() > 1)
+          cachedCurrentFolderListJson += ",";
+        cachedCurrentFolderListJson += "{\"n\":\"" + jsonEscape(getFileName(uploadFinalPath)) +
+          "\",\"d\":false,\"s\":" + String(uploadTotalBytes) +
+          ",\"i\":" + String(uploadedIndex) +
+          ",\"p\":\"" + jsonEscape(uploadFinalPath) + "\"}]";
+      }
     }
   }
   giveUploadSdLock();
