@@ -19,6 +19,7 @@
 
 // Forward declaration required by Arduino IDE auto-generated prototypes.
 struct AlarmItem;
+struct AudioCommand;
 
 // ============================================================
 // TFT
@@ -45,6 +46,7 @@ WebServer webServer(80);
 #define SD_MOSI  23
 
 bool sdReady = false;
+File uploadFile;
 bool musicUiVisible = false;
 
 void setupStorage()
