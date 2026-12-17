@@ -9,6 +9,9 @@
 #include <RTClib.h>
 #include <time.h>
 #include <sys/time.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include <freertos/semphr.h>
 #include "AudioFileSourceSD.h"
 #include "AudioGeneratorMP3.h"
 #include "AudioOutputI2S.h"
@@ -227,6 +230,8 @@ struct AlarmItem
   float gain;
   bool enabled;
   String lastFired;  // persisted minute key to avoid duplicate firing after reset
+  String endTime;
+  uint8_t relayMask;
 };
 
 AlarmItem alarms[MAX_ALARMS];
@@ -237,6 +242,15 @@ String alarmPlaybackPath = "";
 uint8_t alarmRepeatsRemaining = 0;
 float volumeBeforeAlarm = 0.25f;
 uint32_t activeAlarmId = 0;
+#define RELAY_SDA_PIN 16
+#define RELAY_SCL_PIN 17
+#define RELAY_PCF_ADDRESS 0x20
+#define RELAY_NAMES_PATH "/relay_names.cfg"
+TwoWire RelayWire(1);
+String relayNames[8] = {"رله ۱","رله ۲","رله ۳","رله ۴","رله ۵","رله ۶","رله ۷","رله ۸"};
+uint8_t lastRelayOutput = 0xFF;
+SemaphoreHandle_t alarmMutex = nullptr;
+TaskHandle_t relayTaskHandle = nullptr;
 
 bool startTrack(String path, uint32_t seekByte = 0);
 void stopAudio(bool preserveAlarmState = false);
@@ -460,7 +474,9 @@ String currentMinuteKey(struct tm& t)
 bool validAlarmRecord(const AlarmItem& a)
 {
   if (!a.id || !a.name.length() || !validTimeString(a.time)) return false;
-  if (!safePath(a.file) || !isMP3(a.file)) return false;
+  if (a.relayMask && (!validTimeString(a.endTime) || a.endTime == a.time)) return false;
+  if (!a.file.length() && !a.relayMask) return false;
+  if (a.file.length() && (!safePath(a.file) || !isMP3(a.file))) return false;
   if (a.date.length() && !validDateString(a.date)) return false;
   if (!a.date.length() && (!a.daysMask || (a.daysMask & 0x80))) return false;
   return a.repeatCount>=1 && a.repeatCount<=20 && a.gain>=0.0f && a.gain<=3.0f;
@@ -474,12 +490,15 @@ void loadAlarmsFromSD()
   while (f.available() && alarmCount<MAX_ALARMS)
   {
     String line=f.readStringUntil('\n'); line.trim(); if(!line.length()) continue;
-    String v[10]; if(splitPipeFields(line,v,10)!=10) continue;
+    String v[12]; int fieldCount=splitPipeFields(line,v,12);
+    if(fieldCount!=10 && fieldCount!=12) continue;
     AlarmItem a;
     a.id=(uint32_t)strtoul(v[0].c_str(),nullptr,10); a.name=decodeStorageField(v[1]);
     a.time=decodeStorageField(v[2]); a.file=decodeStorageField(v[3]); a.daysMask=(uint8_t)v[4].toInt();
     a.date=decodeStorageField(v[5]); a.repeatCount=(uint8_t)v[6].toInt(); a.gain=v[7].toFloat();
     a.enabled=(v[8]=="1"); a.lastFired=decodeStorageField(v[9]);
+    a.endTime=(fieldCount==12)?decodeStorageField(v[10]):String("");
+    a.relayMask=(fieldCount==12)?(uint8_t)constrain(v[11].toInt(),0,255):0;
     if(!validAlarmRecord(a)) continue;
     alarms[alarmCount++]=a; if(a.id>=nextAlarmId) nextAlarmId=a.id+1;
   }
@@ -496,7 +515,8 @@ bool saveAlarmsToSD()
     const AlarmItem& a=alarms[i];
     f.print(a.id);f.print('|');f.print(encodeStorageField(a.name));f.print('|');f.print(encodeStorageField(a.time));f.print('|');
     f.print(encodeStorageField(a.file));f.print('|');f.print((int)a.daysMask);f.print('|');f.print(encodeStorageField(a.date));f.print('|');
-    f.print((int)a.repeatCount);f.print('|');f.print(String(a.gain,3));f.print('|');f.print(a.enabled?'1':'0');f.print('|');f.println(encodeStorageField(a.lastFired));
+    f.print((int)a.repeatCount);f.print('|');f.print(String(a.gain,3));f.print('|');f.print(a.enabled?'1':'0');f.print('|');
+    f.print(encodeStorageField(a.lastFired));f.print('|');f.print(encodeStorageField(a.endTime));f.print('|');f.println((int)a.relayMask);
   }
   f.flush(); f.close();
   if(SD.exists(ALARM_BACKUP_PATH)) SD.remove(ALARM_BACKUP_PATH);
@@ -549,6 +569,7 @@ void appendAlarmFileOptions(String& html,const String& folder,int depth,int& cou
 
 void startAlarmPlayback(const AlarmItem& a)
 {
+  if(!a.file.length()) return;
   if(uploadActive||!safePath(a.file)||!isMP3(a.file)||!SD.exists(a.file)){Serial.printf("[ALARM] Missing audio for alarm %lu\n",(unsigned long)a.id);return;}
   volumeBeforeAlarm=volumeGain;volumeGain=a.gain;alarmPlaybackPath=a.file;alarmRepeatsRemaining=a.repeatCount;activeAlarmId=a.id;alarmPlaybackActive=true;
   Serial.printf("[ALARM] Firing id=%lu name=%s repeat=%u gain=%.2f\n",(unsigned long)a.id,a.name.c_str(),a.repeatCount,a.gain);
@@ -565,9 +586,9 @@ void checkAlarms()
   {
     AlarmItem& a=alarms[i]; if(!a.enabled||a.time!=hhmm||a.lastFired==key)continue;
     bool match=a.date.length()?(a.date==today):((a.daysMask&(1U<<dow))!=0); if(!match)continue;
-    a.lastFired=key; if(a.date.length())a.enabled=false;
+    a.lastFired=key; if(a.date.length() && !a.relayMask)a.enabled=false;
     if(!saveAlarmsToSD())Serial.println("[ALARM] Warning: could not save firing marker");
-    startAlarmPlayback(a); break;
+    if(a.file.length()) startAlarmPlayback(a); break;
   }
 }
 
