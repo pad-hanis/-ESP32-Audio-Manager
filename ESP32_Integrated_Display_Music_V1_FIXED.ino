@@ -655,12 +655,23 @@ void loadRelayNames()
 bool saveRelayNames()
 {
   const char* tmp="/relay_names.tmp";
+  const char* bak="/relay_names.bak";
   if(SD.exists(tmp)) SD.remove(tmp);
   File f=SD.open(tmp,FILE_WRITE); if(!f) return false;
   for(int i=0;i<8;++i) f.println(encodeStorageField(relayNames[i]));
   f.flush(); f.close();
-  if(SD.exists(RELAY_NAMES_PATH)) SD.remove(RELAY_NAMES_PATH);
-  return SD.rename(tmp,RELAY_NAMES_PATH);
+
+  const bool hadOld=SD.exists(RELAY_NAMES_PATH);
+  if(SD.exists(bak)) SD.remove(bak);
+  if(hadOld && !SD.rename(RELAY_NAMES_PATH,bak)){SD.remove(tmp);return false;}
+  if(!SD.rename(tmp,RELAY_NAMES_PATH))
+  {
+    if(hadOld) SD.rename(bak,RELAY_NAMES_PATH);
+    SD.remove(tmp);
+    return false;
+  }
+  if(hadOld && SD.exists(bak)) SD.remove(bak);
+  return true;
 }
 
 void handleApiRelayNames()
@@ -677,8 +688,8 @@ void handleApiRelayNames()
 
 void handleRelayNamesPost()
 {
-  String oldNames[8];
-  for(int i=0;i<8;++i) oldNames[i]=relayNames[i];
+  String proposed[8];
+  for(int i=0;i<8;++i) proposed[i]=relayNames[i];
   for(int i=0;i<8;++i)
   {
     String key="relayName"+String(i);
@@ -689,8 +700,10 @@ void handleRelayNamesPost()
       webServer.send(400,"text/plain","Each relay name must contain 1 to 32 characters.");
       return;
     }
-    relayNames[i]=n;
+    proposed[i]=n;
   }
+  String oldNames[8];
+  for(int i=0;i<8;++i){oldNames[i]=relayNames[i];relayNames[i]=proposed[i];}
   if(!saveRelayNames())
   {
     for(int i=0;i<8;++i) relayNames[i]=oldNames[i];
