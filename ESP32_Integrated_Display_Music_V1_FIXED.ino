@@ -576,6 +576,131 @@ void startAlarmPlayback(const AlarmItem& a)
   if(!startTrack(alarmPlaybackPath)){alarmPlaybackActive=false;alarmRepeatsRemaining=0;activeAlarmId=0;volumeGain=volumeBeforeAlarm;Serial.println("[ALARM] Could not start audio");}
 }
 
+
+int relayMinuteOfDay(const String& hhmm)
+{
+  if(!validTimeString(hhmm)) return -1;
+  return hhmm.substring(0,2).toInt()*60 + hhmm.substring(3,5).toInt();
+}
+
+bool relayScheduleActive(const AlarmItem& a, const struct tm& nowFields)
+{
+  if(!a.enabled || !a.relayMask || !validTimeString(a.endTime)) return false;
+  const int startM=relayMinuteOfDay(a.time), endM=relayMinuteOfDay(a.endTime);
+  const int nowM=nowFields.tm_hour*60+nowFields.tm_min;
+  const String today=dateKey(nowFields.tm_year+1900,nowFields.tm_mon+1,nowFields.tm_mday);
+  DateTime todayDt(nowFields.tm_year+1900,nowFields.tm_mon+1,nowFields.tm_mday,0,0,0);
+  DateTime prevDt(todayDt.unixtime()-86400);
+  const String previousDate=dateKey(prevDt.year(),prevDt.month(),prevDt.day());
+  const int todayDow=(nowFields.tm_wday+1)%7;
+  const int previousDow=((int)prevDt.dayOfTheWeek()+1)%7;
+  const bool overnight=endM<startM;
+  if(a.date.length())
+  {
+    if(today==a.date) return nowM>=startM && (overnight || nowM<endM);
+    if(overnight && previousDate==a.date && nowM<endM) return true;
+    return false;
+  }
+  if(!overnight) return ((a.daysMask&(1U<<todayDow))!=0) && nowM>=startM && nowM<endM;
+  const bool startedToday=((a.daysMask&(1U<<todayDow))!=0) && nowM>=startM;
+  const bool carriedFromYesterday=((a.daysMask&(1U<<previousDow))!=0) && nowM<endM;
+  return startedToday || carriedFromYesterday;
+}
+
+void writeRelayMask(uint8_t activeMask)
+{
+  const uint8_t output=(uint8_t)~activeMask;
+  if(output==lastRelayOutput) return;
+  RelayWire.beginTransmission(RELAY_PCF_ADDRESS);
+  RelayWire.write(output);
+  const uint8_t err=RelayWire.endTransmission();
+  if(err==0) lastRelayOutput=output;
+  else Serial.printf("[RELAY] PCF8574 write failed: %u\\n",err);
+}
+
+void relaySchedulerTask(void* parameter)
+{
+  for(;;)
+  {
+    struct tm nowFields;
+    uint8_t requested=0;
+    if(getClockFields(nowFields) && alarmMutex &&
+       xSemaphoreTake(alarmMutex,pdMS_TO_TICKS(100))==pdTRUE)
+    {
+      for(int i=0;i<alarmCount;++i)
+        if(relayScheduleActive(alarms[i],nowFields)) requested|=alarms[i].relayMask;
+      xSemaphoreGive(alarmMutex);
+    }
+    writeRelayMask(requested);
+    vTaskDelay(pdMS_TO_TICKS(500));
+  }
+}
+
+void loadRelayNames()
+{
+  if(!SD.exists(RELAY_NAMES_PATH)) return;
+  File f=SD.open(RELAY_NAMES_PATH,FILE_READ); if(!f) return;
+  for(int i=0;i<8 && f.available();++i)
+  {
+    String line=f.readStringUntil('\\n'); line.trim();
+    if(line.length())
+    {
+      String n=decodeStorageField(line);
+      if(n.length() && n.length()<=32) relayNames[i]=n;
+    }
+  }
+  f.close();
+}
+
+bool saveRelayNames()
+{
+  const char* tmp="/relay_names.tmp";
+  if(SD.exists(tmp)) SD.remove(tmp);
+  File f=SD.open(tmp,FILE_WRITE); if(!f) return false;
+  for(int i=0;i<8;++i) f.println(encodeStorageField(relayNames[i]));
+  f.flush(); f.close();
+  if(SD.exists(RELAY_NAMES_PATH)) SD.remove(RELAY_NAMES_PATH);
+  return SD.rename(tmp,RELAY_NAMES_PATH);
+}
+
+void handleApiRelayNames()
+{
+  String j="[";
+  for(int i=0;i<8;++i)
+  {
+    if(i) j+=",";
+    j+=String((char)34)+jsonEscape(relayNames[i])+String((char)34);
+  }
+  j+="]";
+  webServer.send(200,"application/json; charset=utf-8",j);
+}
+
+void handleRelayNamesPost()
+{
+  String oldNames[8];
+  for(int i=0;i<8;++i) oldNames[i]=relayNames[i];
+  for(int i=0;i<8;++i)
+  {
+    String key="relayName"+String(i);
+    if(!webServer.hasArg(key.c_str())) continue;
+    String n=webServer.arg(key.c_str()); n.trim();
+    if(!n.length() || n.length()>32)
+    {
+      webServer.send(400,"text/plain","Each relay name must contain 1 to 32 characters.");
+      return;
+    }
+    relayNames[i]=n;
+  }
+  if(!saveRelayNames())
+  {
+    for(int i=0;i<8;++i) relayNames[i]=oldNames[i];
+    webServer.send(500,"text/plain","Could not save relay names.");
+    return;
+  }
+  webServer.send(200,"text/plain","OK");
+}
+
+
 void checkAlarms()
 {
   if(!clockValid||uploadActive||millis()-lastAlarmPollMs<250)return;
