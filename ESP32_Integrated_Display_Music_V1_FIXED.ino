@@ -194,6 +194,7 @@ int playlistCount = 0;
 int currentIndex = -1;
 
 String currentFolder = "/";
+String cachedCurrentFolderListJson = "[]";
 
 // ============================================================
 // PLAYER STATE
@@ -201,7 +202,7 @@ String currentFolder = "/";
 
 bool playing = false;
 bool paused = false;
-bool uploadActive = false;
+volatile bool uploadActive = false;
 
 String currentTrack = "";
 
@@ -291,6 +292,7 @@ void nextTrack();
 void previousTrack();
 void playCurrent();
 void rebuildMp3PathsCache();
+void rebuildCurrentFolderListCache();
 bool startTrack(String path, uint32_t seekByte = 0);
 void stopAudio(bool preserveAlarmState = false);
 
@@ -1074,6 +1076,54 @@ void buildPlaylist()
 
   if (playlistCount > 0)
     currentIndex = 0;
+
+  // فهرست پوشه جاری در زمان تغییرات ساخته می‌شود؛ باز کردن تب فایل‌ها
+  // دیگر باعث اسکن کامل SD و نگه‌داشتن قفل هنگام پخش نمی‌شود.
+  rebuildCurrentFolderListCache();
+}
+
+void rebuildCurrentFolderListCache()
+{
+  cachedCurrentFolderListJson = "[";
+  File dir = SD.open(currentFolder);
+  if (!dir || !dir.isDirectory())
+  {
+    if (dir) dir.close();
+    cachedCurrentFolderListJson = "[]";
+    return;
+  }
+
+  bool first = true;
+  File entry;
+  while ((entry = dir.openNextFile()))
+  {
+    String name = getFileName(entry.name());
+    bool isDir = entry.isDirectory();
+    if ((!isDir && !isMP3(name)) || name.endsWith(".tmp") ||
+        name.endsWith(".uploading") || name.endsWith(".previous") ||
+        name.indexOf("..") >= 0)
+    {
+      entry.close();
+      continue;
+    }
+
+    String fullPath = currentFolder == "/" ? "/" + name : currentFolder + "/" + name;
+    int index = -1;
+    if (!isDir)
+      for (int i = 0; i < playlistCount; ++i)
+        if (playlist[i] == fullPath) { index = i; break; }
+
+    if (!first) cachedCurrentFolderListJson += ",";
+    first = false;
+    cachedCurrentFolderListJson += "{\"n\":\"" + jsonEscape(name) +
+      "\",\"d\":" + String(isDir ? "true" : "false") +
+      ",\"s\":" + String((uint32_t)entry.size()) +
+      ",\"i\":" + String(index) +
+      ",\"p\":\"" + jsonEscape(fullPath) + "\"}";
+    entry.close();
+  }
+  dir.close();
+  cachedCurrentFolderListJson += "]";
 }
 
 // ============================================================
@@ -1348,7 +1398,8 @@ async function loadFiles(go){const box=$('#flist');box.replaceChildren(h('div',{
 async function del(n,p){if(!confirm(`فایل «${n}» برای همیشه حذف شود؟`))return;try{const r=await req('/delete?path='+encodeURIComponent(p));if(!r.ok)throw Error('delete');await loadFiles(F);toast('درخواست حذف ارسال شد')}catch(e){toast('حذف ناموفق بود',true)}}
 $('#refresh-files').addEventListener('click',()=>loadFiles());
 $('#new-folder').addEventListener('click',async()=>{const name=prompt('نام پوشه جدید (فقط حروف، عدد، خط تیره یا زیرخط):');if(!name)return;try{const r=await req('/mkdir?name='+encodeURIComponent(name));if(!r.ok)throw Error();await loadFiles(F);toast('درخواست ساخت پوشه انجام شد')}catch(_){toast('ساخت پوشه ناموفق بود؛ نام یا کارت حافظه را بررسی کنید',true)}});
-$('#up').addEventListener('submit',e=>{e.preventDefault();const f=$('#upf').files[0];if(!f||busy)return;if(!/\.mp3$/i.test(f.name)){toast('فقط فایل MP3 پشتیبانی می‌شود',true);return}const fd=new FormData();fd.append('file',f);const x=new XMLHttpRequest(),pr=$('#prog');busy=true;pr.hidden=false;pr.value=0;x.open('POST','/upload');x.timeout=900000;x.upload.onprogress=ev=>{if(ev.lengthComputable)pr.value=ev.loaded/ev.total*100};const end=()=>{busy=false;pr.hidden=true};x.onload=async()=>{end();await loadFiles(F);const ok=CUR.some(i=>i.n===f.name);toast(ok?'بارگذاری انجام شد':'فایل روی کارت تأیید نشد؛ نام یا فضای کارت را بررسی کنید',!ok);$('#up').reset()};x.onerror=x.ontimeout=()=>{end();toast('بارگذاری ناموفق بود؛ ارتباط را بررسی کنید',true)};x.send(fd)});
+function sendUploadChunk(blob,name,offset,total){return new Promise((resolve,reject)=>{const fd=new FormData();fd.append('file',blob,name);const x=new XMLHttpRequest();x.open('POST','/upload?offset='+offset+'&total='+total+'&chunk='+blob.size);x.timeout=120000;x.onload=()=>{if(x.status>=200&&x.status<300)resolve();else reject(Error('HTTP '+x.status))};x.onerror=()=>reject(Error('network'));x.ontimeout=()=>reject(Error('timeout'));x.send(fd)})}
+$('#up').addEventListener('submit',async e=>{e.preventDefault();const f=$('#upf').files[0];if(!f||busy)return;if(!/\.mp3$/i.test(f.name)){toast('فقط فایل MP3 پشتیبانی می‌شود',true);return}const pr=$('#prog'),chunkSize=16384;busy=true;pr.hidden=false;pr.value=0;let committed=false;try{for(let offset=0;offset<f.size;offset+=chunkSize){const blob=f.slice(offset,Math.min(f.size,offset+chunkSize));await sendUploadChunk(blob,f.name,offset,f.size);pr.value=Math.round((offset+blob.size)*100/f.size)}const finish=await fetch('/upload-finish?total='+f.size,{method:'POST',cache:'no-store'});if(!finish.ok)throw Error('finish '+finish.status);committed=true;await loadFiles(F);const ok=CUR.some(i=>i.n===f.name);toast(ok?'بارگذاری انجام شد':'فایل روی کارت تأیید نشد؛ نام یا فضای کارت را بررسی کنید',!ok);$('#up').reset()}catch(err){try{await fetch('/upload-cancel',{method:'POST',cache:'no-store'})}catch(_){}toast('بارگذاری کامل نشد؛ '+(err.message||'خطا'),true)}finally{busy=false;pr.hidden=true;if(!committed)pr.value=0}});
 async function loadRelayNames(){try{const r=await req('/api/relay-names');if(!r.ok)throw Error();const names=await r.json();$$('#relaynames input').forEach((el,i)=>el.value=names[i]||('رله '+(i+1)));names.forEach((name,i)=>{const label=$('#relayLabel'+i);if(label)label.textContent=name})}catch(e){}}
 async function loadAlarms(){try{const r=await req('/api/alarms');alOK=r.ok;AL=r.ok?await r.json():[]}catch(e){alOK=false;AL=[]}const b=$('#alban');b.textContent=alOK?'زمان‌بند فعال است.':'خطا در دریافت زمان‌بند';const box=$('#allist');box.replaceChildren();if(!AL.length){box.append(h('div',{class:'empty'},'هنوز زنگی ثبت نشده است.'));return}for(const a of AL){const row=h('div',{class:'item'},h('span',{class:'nm'},`${a.time} — ${a.name}`,h('small',{},`${a.file||'بدون فایل صوتی'} · ${a.schedule||''} · ${a.relayMask?'رله‌ها: '+Array.from({length:8},(_,i)=>(a.relayMask&(1<<i))?'رله '+(i+1):'').filter(Boolean).join('، ')+' تا '+(a.endTime||'—'):'بدون رله'} · تکرار ${a.repeat||1}`)),h('button',{onclick:async()=>{await req('/alarm/toggle',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'id='+encodeURIComponent(a.id)});await loadAlarms()}},a.enabled?'خاموش':'روشن'),h('button',{class:'danger',onclick:async()=>{if(confirm('این زنگ حذف شود؟')){await req('/alarm/delete',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'id='+encodeURIComponent(a.id)});await loadAlarms()}}},'حذف'));box.append(row)}}
 $('#schedule').addEventListener('change',()=>{$('#datefield').hidden=$('#schedule').value!=='once';$('#customdays').hidden=$('#schedule').value!=='custom'});
@@ -1414,7 +1465,6 @@ void handleMusicRoot()
 
 void handlePlay()
 {
-  if(uploadActive){redirectHome();return;}
   AudioCommand c={}; c.type=AC_PLAY;
   if(!queueAudioCommand(c)) webNotice="فرمان پخش در صف قرار نگرفت؛ دوباره تلاش کنید.";
   redirectHome();
@@ -1521,11 +1571,14 @@ void handleFolder()
 
   dir.close();
 
-  if(!stopAudioForStorageOperation()){webServer.send(503,"text/plain","Audio task did not stop in time");return;}
-
+  // تغییر پوشه فقط فهرست انتخاب آهنگ‌های بعدی را عوض می‌کند؛
+  // آهنگ فعلی تا پایان طبیعی خودش ادامه پیدا می‌کند.
+  String playingPath = currentTrack;
   currentFolder = path;
-
   buildPlaylist();
+  if (playingPath.length())
+    for (int i = 0; i < playlistCount; ++i)
+      if (playlist[i] == playingPath) { currentIndex = i; break; }
 
   Serial.print("[WEB] FOLDER OPENED: ");
   Serial.println(currentFolder);
@@ -1740,148 +1793,272 @@ void handleDelete()
 // UPLOAD
 // ============================================================
 
-// uploadFile is declared once in the SD globals section above.
+// مرورگر فایل را به درخواست‌های کوچک مستقل تقسیم می‌کند. هر درخواست پس از
+// نوشتن یک قطعه تمام می‌شود تا WebServer بتواند بین قطعه‌ها فرمان پخش را بگیرد.
+// نوشتن SD در قطعه‌های 512 بایتی انجام می‌شود و بین هر قطعه قفل آزاد می‌شود.
+
 String uploadFinalPath;
 String uploadTempPath;
 String uploadBackupPath;
-bool uploadWriteFailed = false;
+volatile bool uploadWriteFailed = false;
 uint64_t uploadBytesWritten = 0;
+uint32_t uploadTotalBytes = 0;
+uint32_t uploadRequestOffset = 0;
+uint32_t uploadRequestExpectedBytes = 0;
+uint32_t uploadRequestBytesWritten = 0;
+String uploadSessionFilename;
 
-// Uploads are written to a temporary file first. The old file is retained
-// until the new upload has been fully written and the rename succeeds.
+bool takeUploadSdLock()
+{
+  return !sdMutex || xSemaphoreTake(sdMutex, portMAX_DELAY) == pdTRUE;
+}
+void giveUploadSdLock()
+{
+  if (sdMutex) xSemaphoreGive(sdMutex);
+}
 
-// ------------------------------------------------------------
-
-void handleUpload()
+void handleUploadChunk()
 {
   HTTPUpload& upload = webServer.upload();
 
   if (upload.status == UPLOAD_FILE_START)
   {
-    Serial.println("\n[UPLOAD] START");
-    uploadActive = true;
-    uploadWriteFailed = false;
-    uploadBytesWritten = 0;
+    uploadRequestOffset = (uint32_t)strtoul(webServer.arg("offset").c_str(), nullptr, 10);
+    uploadTotalBytes = (uint32_t)strtoul(webServer.arg("total").c_str(), nullptr, 10);
+    uploadRequestExpectedBytes = (uint32_t)strtoul(webServer.arg("chunk").c_str(), nullptr, 10);
+    uploadRequestBytesWritten = 0;
 
-    // پخش موسیقی هنگام آپلود ادامه دارد؛ نوشتن فایل موقت با قفل SD
-    // و به‌صورت قطعه‌ای با خواندن فایل صوتی هماهنگ می‌شود.
     String filename = getFileName(upload.filename);
     filename.trim();
-    if (!isMP3(filename) || filename.length() < 5 || filename.indexOf("..") >= 0 ||
-        filename.indexOf('/') >= 0 || filename.indexOf('\\') >= 0)
+    if (!isMP3(filename) || filename.length() < 5 ||
+        filename.indexOf("..") >= 0 || filename.indexOf('/') >= 0 ||
+        filename.indexOf('\\') >= 0 || uploadTotalBytes == 0 ||
+        uploadRequestExpectedBytes == 0)
     {
-      Serial.println("[UPLOAD] REJECTED: invalid MP3 filename");
       uploadWriteFailed = true;
-      uploadActive = false;
-      webNotice = "بارگذاری رد شد؛ نام فایل یا پسوند MP3 معتبر نیست.";
+      if (uploadRequestOffset == 0) uploadActive = false;
+      webNotice = "بارگذاری رد شد؛ نام فایل یا اطلاعات قطعه معتبر نیست.";
       return;
     }
 
-    uploadFinalPath = currentFolder == "/" ? "/" + filename : currentFolder + "/" + filename;
-
-    // جایگزینی فایل در حال پخش ایمن نیست؛ برای حفظ پخش، نام دیگری انتخاب شود.
-    if ((playing || paused) && uploadFinalPath == currentTrack)
+    if (uploadRequestOffset == 0)
     {
-      uploadWriteFailed = true;
-      uploadActive = false;
-      webNotice = "برای حفظ پخش، فایل در حال پخش را با نام دیگری بارگذاری کنید.";
-      return;
+      uploadActive = true;
+      uploadWriteFailed = false;
+      uploadBytesWritten = 0;
+      uploadSessionFilename = filename;
+      uploadFinalPath = currentFolder == "/" ? "/" + filename : currentFolder + "/" + filename;
+      uploadTempPath = uploadFinalPath + ".uploading";
+      uploadBackupPath = uploadFinalPath + ".previous";
+
+      if ((playing || paused) && uploadFinalPath == currentTrack)
+      {
+        uploadWriteFailed = true;
+        uploadActive = false;
+        webNotice = "برای حفظ پخش، فایل در حال پخش را با نام دیگری بارگذاری کنید.";
+        return;
+      }
+      if (!safePath(uploadFinalPath) || !safePath(uploadTempPath) ||
+          !safePath(uploadBackupPath))
+      {
+        uploadWriteFailed = true;
+        uploadActive = false;
+        webNotice = "مسیر فایل معتبر نیست.";
+        return;
+      }
+
+      if (!takeUploadSdLock()) { uploadWriteFailed = true; uploadActive = false; return; }
+      if (SD.exists(uploadTempPath)) SD.remove(uploadTempPath);
+      uploadFile = SD.open(uploadTempPath, FILE_WRITE);
+      giveUploadSdLock();
+      if (!uploadFile)
+      {
+        uploadWriteFailed = true;
+        uploadActive = false;
+        webNotice = "ایجاد فایل موقت روی کارت حافظه ناموفق بود.";
+        return;
+      }
+      Serial.printf("[UPLOAD] SESSION START: %s (%lu bytes)\n",
+                    uploadFinalPath.c_str(), (unsigned long)uploadTotalBytes);
     }
-
-    uploadTempPath = uploadFinalPath + ".uploading";
-    uploadBackupPath = uploadFinalPath + ".previous";
-
-    if (!safePath(uploadFinalPath) || !safePath(uploadTempPath) || !safePath(uploadBackupPath))
+    else
     {
-      uploadWriteFailed = true;
-      uploadActive = false;
-      webNotice = "مسیر فایل معتبر نیست.";
-      return;
-    }
+      if (!uploadActive || uploadWriteFailed ||
+          filename != uploadSessionFilename ||
+          uploadRequestOffset != uploadBytesWritten ||
+          uploadTotalBytes == 0)
+      {
+        uploadWriteFailed = true;
+        webNotice = "ترتیب قطعه‌های بارگذاری معتبر نیست.";
+        return;
+      }
 
-    if (SD.exists(uploadTempPath)) SD.remove(uploadTempPath);
-    uploadFile = SD.open(uploadTempPath, FILE_WRITE);
-    if (!uploadFile)
-    {
-      Serial.println("[UPLOAD] OPEN FAILED");
-      uploadWriteFailed = true;
-      uploadActive = false;
-      webNotice = "ایجاد فایل موقت روی کارت حافظه ناموفق بود.";
-      return;
+      if (!takeUploadSdLock()) { uploadWriteFailed = true; return; }
+      uploadFile = SD.open(uploadTempPath, FILE_APPEND);
+      giveUploadSdLock();
+      if (!uploadFile)
+      {
+        uploadWriteFailed = true;
+        webNotice = "باز کردن فایل موقت برای ادامه بارگذاری ناموفق بود.";
+      }
     }
-    Serial.printf("[UPLOAD] TEMP: %s\n", uploadTempPath.c_str());
   }
   else if (upload.status == UPLOAD_FILE_WRITE)
   {
-    if (!uploadWriteFailed && uploadFile)
+    if (uploadWriteFailed || !uploadActive || !uploadFile)
     {
-      size_t written = uploadFile.write(upload.buf, upload.currentSize);
-      uploadBytesWritten += written;
-      if (written != upload.currentSize)
+      uploadWriteFailed = true;
+      return;
+    }
+
+    size_t offset = 0;
+    while (offset < upload.currentSize)
+    {
+      size_t piece = min((size_t)512, (size_t)upload.currentSize - offset);
+      if (!takeUploadSdLock())
+      {
+        uploadWriteFailed = true;
+        break;
+      }
+      size_t written = uploadFile.write(upload.buf + offset, piece);
+      giveUploadSdLock();
+
+      if (written != piece)
       {
         uploadWriteFailed = true;
         Serial.printf("[UPLOAD] WRITE ERROR: expected=%u actual=%u\n",
-                      (unsigned)upload.currentSize, (unsigned)written);
+                      (unsigned)piece, (unsigned)written);
+        break;
       }
+      offset += written;
+      uploadRequestBytesWritten += written;
+      uploadBytesWritten += written;
+      taskYIELD();
     }
-    else uploadWriteFailed = true;
   }
   else if (upload.status == UPLOAD_FILE_END)
   {
     if (uploadFile)
     {
-      uploadFile.flush();
-      uploadFile.close();
+      if (takeUploadSdLock())
+      {
+        uploadFile.flush();
+        uploadFile.close();
+        giveUploadSdLock();
+      }
+      else uploadWriteFailed = true;
     }
 
-    bool ok = !uploadWriteFailed && uploadBytesWritten > 0 && SD.exists(uploadTempPath);
-    File verify = ok ? SD.open(uploadTempPath, FILE_READ) : File();
-    if (ok)
+    if (uploadRequestBytesWritten != uploadRequestExpectedBytes)
     {
-      if (!verify || verify.isDirectory() || verify.size() != uploadBytesWritten) ok = false;
-      if (verify) verify.close();
+      uploadWriteFailed = true;
+      Serial.printf("[UPLOAD] CHUNK SIZE MISMATCH: expected=%lu actual=%lu\n",
+                    (unsigned long)uploadRequestExpectedBytes,
+                    (unsigned long)uploadRequestBytesWritten);
     }
-
-    // Preserve the previous destination until the temporary file is ready.
-    bool hadOriginal = SD.exists(uploadFinalPath);
-    if (ok && SD.exists(uploadBackupPath)) SD.remove(uploadBackupPath);
-    if (ok && hadOriginal && !SD.rename(uploadFinalPath, uploadBackupPath)) ok = false;
-    if (ok && !SD.rename(uploadTempPath, uploadFinalPath))
-    {
-      ok = false;
-      if (hadOriginal && SD.exists(uploadBackupPath)) SD.rename(uploadBackupPath, uploadFinalPath);
-    }
-
-    if (ok)
-    {
-      if (SD.exists(uploadBackupPath)) SD.remove(uploadBackupPath);
-      Serial.printf("[UPLOAD] READY: %s (%llu bytes)\n", uploadFinalPath.c_str(), (unsigned long long)uploadBytesWritten);
-      webNotice = "بارگذاری فایل با موفقیت انجام شد.";
-    }
-    else
-    {
-      Serial.println("[UPLOAD] FAILED: incomplete write or rename failure");
-      if (SD.exists(uploadTempPath)) SD.remove(uploadTempPath);
-      if (hadOriginal && !SD.exists(uploadFinalPath) && SD.exists(uploadBackupPath)) SD.rename(uploadBackupPath, uploadFinalPath);
-      webNotice = "بارگذاری کامل نشد؛ فایل قبلی در صورت وجود حفظ شد.";
-    }
-
-    uploadActive = false;
-    buildPlaylist();
-    rebuildMp3PathsCache();
   }
   else if (upload.status == UPLOAD_FILE_ABORTED)
   {
-    Serial.println("[UPLOAD] ABORTED");
-    if (uploadFile) uploadFile.close();
-    if (SD.exists(uploadTempPath)) SD.remove(uploadTempPath);
-    // Roll back a backup if a previous commit was interrupted.
-    if (SD.exists(uploadBackupPath) && !SD.exists(uploadFinalPath)) SD.rename(uploadBackupPath, uploadFinalPath);
-    uploadActive = false;
+    if (uploadFile && takeUploadSdLock())
+    {
+      uploadFile.close();
+      giveUploadSdLock();
+    }
     uploadWriteFailed = true;
-    webNotice = "بارگذاری لغو شد؛ فایل موقت پاک‌سازی شد.";
+    Serial.println("[UPLOAD] CHUNK ABORTED");
   }
 }
+
+void handleUploadChunkDone()
+{
+  if (uploadWriteFailed || !uploadActive)
+  {
+    webServer.send(400, "application/json", "{\"ok\":false}");
+    return;
+  }
+  String response = "{\"ok\":true,\"received\":" + String((unsigned long)uploadBytesWritten) + "}";
+  webServer.send(200, "application/json", response);
+}
+
+void handleUploadFinish()
+{
+  uint32_t requestedTotal = (uint32_t)strtoul(webServer.arg("total").c_str(), nullptr, 10);
+  if (!uploadActive || uploadWriteFailed || !requestedTotal ||
+      requestedTotal != uploadTotalBytes || uploadBytesWritten != uploadTotalBytes)
+  {
+    webServer.send(400, "application/json", "{\"ok\":false,\"reason\":\"incomplete\"}");
+    return;
+  }
+
+  if (!takeUploadSdLock())
+  {
+    webServer.send(503, "application/json", "{\"ok\":false}");
+    return;
+  }
+
+  bool ok = false;
+  File verify = SD.open(uploadTempPath, FILE_READ);
+  if (verify && !verify.isDirectory() && verify.size() == uploadTotalBytes)
+  {
+    verify.close();
+    bool hadOriginal = SD.exists(uploadFinalPath);
+    if (SD.exists(uploadBackupPath)) SD.remove(uploadBackupPath);
+    if (!hadOriginal || SD.rename(uploadFinalPath, uploadBackupPath))
+    {
+      if (SD.rename(uploadTempPath, uploadFinalPath))
+      {
+        ok = true;
+        if (SD.exists(uploadBackupPath)) SD.remove(uploadBackupPath);
+      }
+      else if (hadOriginal && SD.exists(uploadBackupPath))
+      {
+        SD.rename(uploadBackupPath, uploadFinalPath);
+      }
+    }
+  }
+  else if (verify) verify.close();
+
+  if (!ok)
+  {
+    if (SD.exists(uploadTempPath)) SD.remove(uploadTempPath);
+    if (SD.exists(uploadBackupPath) && !SD.exists(uploadFinalPath))
+      SD.rename(uploadBackupPath, uploadFinalPath);
+  }
+
+  uploadActive = false;
+  uploadWriteFailed = !ok;
+  if (ok)
+  {
+    Serial.printf("[UPLOAD] READY: %s (%lu bytes)\n",
+                  uploadFinalPath.c_str(), (unsigned long)uploadBytesWritten);
+    webNotice = "بارگذاری فایل با موفقیت انجام شد.";
+    buildPlaylist();
+    rebuildMp3PathsCache();
+  }
+  giveUploadSdLock();
+
+  if (ok) webServer.send(200, "application/json", "{\"ok\":true}");
+  else webServer.send(500, "application/json", "{\"ok\":false,\"reason\":\"sd_commit\"}");
+}
+
+void handleUploadCancel()
+{
+  if (takeUploadSdLock())
+  {
+    if (uploadFile) uploadFile.close();
+    if (uploadTempPath.length() && SD.exists(uploadTempPath)) SD.remove(uploadTempPath);
+    if (uploadBackupPath.length() && SD.exists(uploadBackupPath) &&
+        !SD.exists(uploadFinalPath))
+      SD.rename(uploadBackupPath, uploadFinalPath);
+    giveUploadSdLock();
+  }
+  uploadActive = false;
+  uploadWriteFailed = true;
+  webNotice = "بارگذاری لغو شد؛ فایل موقت پاک‌سازی شد.";
+  webServer.send(200, "application/json", "{\"ok\":true}");
+}
+
+
 
 // ============================================================
 // UPLOAD RESPONSE
@@ -2027,30 +2204,11 @@ void handleApiStatus()
 
 void handleApiList()
 {
-  String j = "[";
-  File dir = SD.open(currentFolder);
-  bool first = true;
-  if (dir && dir.isDirectory())
-  {
-    File e;
-    while ((e = dir.openNextFile()))
-    {
-      String n = getFileName(e.name()); bool isDir = e.isDirectory();
-      if (!isDir && !isMP3(n)) { e.close(); continue; }
-      if (n.endsWith(".tmp") || n.indexOf("..") >= 0) { e.close(); continue; }
-      String path = (currentFolder == "/") ? "/" + n : currentFolder + "/" + n;
-      int idx = -1;
-      if (!isDir) for (int i=0;i<playlistCount;i++) if (playlist[i] == path) { idx=i; break; }
-      if (!first) j += ","; first=false;
-      j += "{\"n\":\"" + jsonEscape(n) + "\",\"d\":" + String(isDir ? "true" : "false") +
-           ",\"s\":" + String((uint32_t)e.size()) + ",\"i\":" + String(idx) +
-           ",\"p\":\"" + jsonEscape(path) + "\"}";
-      e.close();
-    }
-    dir.close();
-  }
-  j += "]"; webServer.sendHeader("Cache-Control", "no-store"); webServer.send(200, "application/json; charset=utf-8", j);
+  webServer.sendHeader("Cache-Control", "no-store");
+  webServer.send(200, "application/json; charset=utf-8", cachedCurrentFolderListJson);
 }
+
+
 
 void handleApiTime()
 {
@@ -2194,7 +2352,7 @@ void setupTft()
 void handleFolderLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleFolder();if(sdMutex)xSemaphoreGive(sdMutex);}
 void handleDeleteLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleDelete();if(sdMutex)xSemaphoreGive(sdMutex);}
 void handleUploadLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleUpload();if(sdMutex)xSemaphoreGive(sdMutex);}
-void handleApiListLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleApiList();if(sdMutex)xSemaphoreGive(sdMutex);}
+
 void handleAlarmAddLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleAlarmAdd();if(sdMutex)xSemaphoreGive(sdMutex);}
 void handleAlarmDeleteLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleAlarmDelete();if(sdMutex)xSemaphoreGive(sdMutex);}
 void handleAlarmToggleLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleAlarmToggle();if(sdMutex)xSemaphoreGive(sdMutex);}
@@ -2235,9 +2393,11 @@ void setupWebServer()
   // SD-backed routes take the mutex only for the duration of their handler.
   webServer.on("/folder", HTTP_GET, handleFolderLocked);
   webServer.on("/delete", HTTP_GET, handleDeleteLocked);
-  webServer.on("/upload", HTTP_POST, handleUploadDone, handleUploadLocked);
+  webServer.on("/upload", HTTP_POST, handleUploadChunkDone, handleUploadChunk);
+  webServer.on("/upload-finish", HTTP_POST, handleUploadFinish);
+  webServer.on("/upload-cancel", HTTP_POST, handleUploadCancel);
   webServer.on("/seek", HTTP_GET, handleSeekLocked);
-  webServer.on("/api/list", HTTP_GET, handleApiListLocked);
+  webServer.on("/api/list", HTTP_GET, handleApiList);
   webServer.on("/relay/names", HTTP_POST, handleRelayNamesPostLocked);
   webServer.on("/download", HTTP_GET, handleDownloadLocked);
   webServer.on("/rename", HTTP_GET, handleRenameLocked);
@@ -2481,8 +2641,10 @@ void controlTask(void* parameter)
     // فقط در صورت شکست ساخت Web Task، وب‌سرور موقتاً از این Task سرویس می‌گیرد.
     if(!webTaskHandle) webServer.handleClient();
 
-    if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);
+    // ورودی جوی‌استیک و رسم TFT به قفل SD وابسته نیستند.
+    // فقط بررسی زنگ‌ها در صورت نیاز به ذخیره‌سازی، در بخش محافظت‌شده می‌ماند.
     processJoystick();
+    if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);
     checkAlarms();
     if(sdMutex)xSemaphoreGive(sdMutex);
 
