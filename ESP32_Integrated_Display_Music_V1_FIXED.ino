@@ -616,17 +616,13 @@ bool stopAudioForStorageOperation()
 void startAlarmPlayback(const AlarmItem& a)
 {
   if(!a.file.length()) return;
-  if(xPortGetCoreID()!=1)
-  {
-    AudioCommand c={}; c.type=AC_ALARM; c.value=(int32_t)a.id; c.gain=a.gain; c.repeats=a.repeatCount;
-    snprintf(c.path,sizeof(c.path),"%s",a.file.c_str());
-    if(!queueAudioCommand(c)) Serial.println("[AUDIO] Alarm command queue full");
-    return;
-  }
-  if(uploadActive||!safePath(a.file)||!isMP3(a.file)||!SD.exists(a.file)){Serial.printf("[ALARM] Missing audio for alarm %lu\n",(unsigned long)a.id);return;}
-  volumeBeforeAlarm=volumeGain;volumeGain=a.gain;alarmPlaybackPath=a.file;alarmRepeatsRemaining=a.repeatCount;activeAlarmId=a.id;alarmPlaybackActive=true;
-  Serial.printf("[ALARM] Firing id=%lu name=%s repeat=%u gain=%.2f\n",(unsigned long)a.id,a.name.c_str(),a.repeatCount,a.gain);
-  if(!startTrack(alarmPlaybackPath)){alarmPlaybackActive=false;alarmRepeatsRemaining=0;activeAlarmId=0;volumeGain=volumeBeforeAlarm;Serial.println("[ALARM] Could not start audio");}
+  AudioCommand c={};
+  c.type=AC_ALARM;
+  c.value=(int32_t)a.id;
+  c.gain=a.gain;
+  c.repeats=a.repeatCount;
+  snprintf(c.path,sizeof(c.path),"%s",a.file.c_str());
+  if(!queueAudioCommand(c)) Serial.println("[AUDIO] Alarm command queue full");
 }
 
 
@@ -2354,9 +2350,11 @@ void processAudioCommands()
         else if(currentIndex>=0&&currentIndex<playlistCount)playCurrent();
         break;
       case AC_ALARM:
+        if(uploadActive || !safePath(String(c.path)) || !isMP3(String(c.path)) || !SD.exists(String(c.path))) break;
         volumeBeforeAlarm=volumeGain;volumeGain=c.gain;alarmPlaybackPath=String(c.path);
         alarmRepeatsRemaining=c.repeats;activeAlarmId=(uint32_t)c.value;alarmPlaybackActive=true;
-        if(!startTrack(alarmPlaybackPath)){alarmPlaybackActive=false;alarmRepeatsRemaining=0;volumeGain=volumeBeforeAlarm;}
+        Serial.printf("[ALARM] Firing id=%lu repeat=%u gain=%.2f\\n",(unsigned long)activeAlarmId,(unsigned)alarmRepeatsRemaining,volumeGain);
+        if(!startTrack(alarmPlaybackPath)){alarmPlaybackActive=false;alarmRepeatsRemaining=0;activeAlarmId=0;volumeGain=volumeBeforeAlarm;}
         break;
     }
     if(c.acknowledge && audioCommandAck)xSemaphoreGive(audioCommandAck);
