@@ -2247,7 +2247,7 @@ void drawMusicTftScreen(bool force=false) {
   tft.setCursor(8,tft.height()-12); tft.setTextColor(TFT_ORANGE,TFT_BLACK); tft.print("HOLD SWITCH: EXIT MUSIC MENU");
 }
 
-void restoreTftEditorImage(){
+void closeMusicTftMenu(){
   musicUiVisible=false;
   tft.fillScreen(TFT_BLACK);
   tft.setTextColor(TFT_WHITE,TFT_BLACK);
@@ -2310,7 +2310,7 @@ void processJoystick(){
   }} else if(!dir){joyCandidateDirection=0;joyCandidateSinceMs=0;}
   bool swDown=digitalRead(JOY_SW_PIN)==LOW;
   if(swDown&&!joySwitchWasDown){joyButtonDownAt=now;joyButtonHandled=false;}
-  if(swDown&&!joyButtonHandled&&now-joyButtonDownAt>=850){joyButtonHandled=true; if(musicUiVisible){restoreTftEditorImage();Serial.println("[JOY] Music menu closed");}else{musicUiVisible=true;if(currentIndex<0&&playlistCount>0)currentIndex=0;musicUiSelection=max(0,currentIndex);drawMusicTftScreen(true);Serial.println("[JOY] Music menu opened");}}
+  if(swDown&&!joyButtonHandled&&now-joyButtonDownAt>=850){joyButtonHandled=true; if(musicUiVisible){closeMusicTftMenu();Serial.println("[JOY] Music menu closed");}else{musicUiVisible=true;if(currentIndex<0&&playlistCount>0)currentIndex=0;musicUiSelection=max(0,currentIndex);drawMusicTftScreen(true);Serial.println("[JOY] Music menu opened");}}
   if(!swDown&&joySwitchWasDown&&!joyButtonHandled&&now-joyButtonDownAt>35){
     if(musicUiVisible && musicUiSelection>=0 && musicUiSelection<playlistCount){
       if(currentIndex!=musicUiSelection || currentTrack!=playlist[musicUiSelection]){AudioCommand c={};c.type=AC_PLAY_INDEX;c.value=musicUiSelection;queueAudioCommand(c);}
