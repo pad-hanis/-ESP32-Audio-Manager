@@ -2353,7 +2353,7 @@ void processAudioCommands()
         if(uploadActive || !safePath(String(c.path)) || !isMP3(String(c.path)) || !SD.exists(String(c.path))) break;
         volumeBeforeAlarm=volumeGain;volumeGain=c.gain;alarmPlaybackPath=String(c.path);
         alarmRepeatsRemaining=c.repeats;activeAlarmId=(uint32_t)c.value;alarmPlaybackActive=true;
-        Serial.printf("[ALARM] Firing id=%lu repeat=%u gain=%.2f\\n",(unsigned long)activeAlarmId,(unsigned)alarmRepeatsRemaining,volumeGain);
+        Serial.printf("[ALARM] Firing id=%lu repeat=%u gain=%.2f\n",(unsigned long)activeAlarmId,(unsigned)alarmRepeatsRemaining,volumeGain);
         if(!startTrack(alarmPlaybackPath)){alarmPlaybackActive=false;alarmRepeatsRemaining=0;activeAlarmId=0;volumeGain=volumeBeforeAlarm;}
         break;
     }
