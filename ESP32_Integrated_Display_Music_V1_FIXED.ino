@@ -2479,6 +2479,8 @@ uint32_t musicUiLastDraw = 0;
 uint32_t joyButtonDownAt = 0;
 bool joyButtonHandled = false;
 uint32_t lastRtcRefresh = 0;
+bool musicUiRedrawPending = false;
+bool musicUiHomePending = false;
 
 void drawMusicTftScreen(bool force=false) {
   if (!musicUiVisible) return;
@@ -2526,11 +2528,30 @@ void drawMusicTftScreen(bool force=false) {
 
 void closeMusicTftMenu(){
   musicUiVisible=false;
-  tft.fillScreen(TFT_BLACK);
-  tft.setTextColor(TFT_WHITE,TFT_BLACK);
-  tft.setTextDatum(MC_DATUM);
-  tft.drawString("PADHANIS AUDIO",tft.width()/2,tft.height()/2,2);
-  tft.setTextDatum(TL_DATUM);
+  musicUiHomePending=true;
+  musicUiRedrawPending=false;
+}
+
+void serviceTftUi()
+{
+  // عملیات SPI نمایشگر بیرون از قفل SD اجرا می‌شود تا decoder منتظر رسم TFT نماند.
+  if (musicUiHomePending)
+  {
+    musicUiHomePending=false;
+    tft.fillScreen(TFT_BLACK);
+    tft.setTextColor(TFT_WHITE,TFT_BLACK);
+    tft.setTextDatum(MC_DATUM);
+    tft.drawString("PADHANIS AUDIO",tft.width()/2,tft.height()/2,2);
+    tft.setTextDatum(TL_DATUM);
+    return;
+  }
+  if (musicUiRedrawPending)
+  {
+    musicUiRedrawPending=false;
+    drawMusicTftScreen(true);
+    return;
+  }
+  if (musicUiVisible) drawMusicTftScreen(false);
 }
 
 void initializeAudioSubsystem(){
@@ -2580,7 +2601,7 @@ void processJoystick(){
       else if(dir==3 && playlistCount>0)musicUiSelection=(musicUiSelection+1)%playlistCount;
       else if(dir==-1){requestedVolumeGain=constrain(volumeGain-0.05f,0.0f,3.0f);volumeChangePending=true;}
       else if(dir==1){requestedVolumeGain=constrain(volumeGain+0.05f,0.0f,3.0f);volumeChangePending=true;}
-      drawMusicTftScreen(true);
+      musicUiRedrawPending=true;
     }else{
       if(dir==2 && playlistCount>0){AudioCommand c={};c.type=AC_PREVIOUS;queueAudioCommand(c);}
       else if(dir==3 && playlistCount>0){AudioCommand c={};c.type=AC_NEXT;queueAudioCommand(c);}
@@ -2591,16 +2612,15 @@ void processJoystick(){
   }} else if(!dir){joyCandidateDirection=0;joyCandidateSinceMs=0;}
   bool swDown=digitalRead(JOY_SW_PIN)==LOW;
   if(swDown&&!joySwitchWasDown){joyButtonDownAt=now;joyButtonHandled=false;}
-  if(swDown&&!joyButtonHandled&&now-joyButtonDownAt>=850){joyButtonHandled=true; if(musicUiVisible){closeMusicTftMenu();Serial.println("[JOY] Music menu closed");}else{musicUiVisible=true;if(currentIndex<0&&playlistCount>0)currentIndex=0;musicUiSelection=max(0,currentIndex);drawMusicTftScreen(true);Serial.println("[JOY] Music menu opened");}}
+  if(swDown&&!joyButtonHandled&&now-joyButtonDownAt>=850){joyButtonHandled=true; if(musicUiVisible){closeMusicTftMenu();Serial.println("[JOY] Music menu closed");}else{musicUiVisible=true;if(currentIndex<0&&playlistCount>0)currentIndex=0;musicUiSelection=max(0,currentIndex);musicUiRedrawPending=true;Serial.println("[JOY] Music menu opened");}}
   if(!swDown&&joySwitchWasDown&&!joyButtonHandled&&now-joyButtonDownAt>35){
     if(musicUiVisible && musicUiSelection>=0 && musicUiSelection<playlistCount){
       if(currentIndex!=musicUiSelection || currentTrack!=playlist[musicUiSelection]){AudioCommand c={};c.type=AC_PLAY_INDEX;c.value=musicUiSelection;queueAudioCommand(c);}
       else togglePlayPause();
-      drawMusicTftScreen(true);
+      musicUiRedrawPending=true;
     } else togglePlayPause();
   }
   joySwitchWasDown=swDown;
-  if(musicUiVisible)drawMusicTftScreen(false);
 #endif
 }
 
@@ -2696,12 +2716,13 @@ void controlTask(void* parameter)
     // فقط در صورت شکست ساخت Web Task، وب‌سرور موقتاً از این Task سرویس می‌گیرد.
     if(!webTaskHandle) webServer.handleClient();
 
-    // ورودی جوی‌استیک و رسم TFT به قفل SD وابسته نیستند.
-    // فقط بررسی زنگ‌ها در صورت نیاز به ذخیره‌سازی، در بخش محافظت‌شده می‌ماند.
-    processJoystick();
+    // منطق جوی‌استیک به playlist دسترسی دارد؛ فقط بخش کوتاه پردازش
+    // زیر قفل است. رسم TFT بعد از آزاد شدن قفل انجام می‌شود.
     if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);
+    processJoystick();
     checkAlarms();
     if(sdMutex)xSemaphoreGive(sdMutex);
+    serviceTftUi();
 
     if(rtcAvailable&&millis()-lastRtcRefresh>60000)
     {
