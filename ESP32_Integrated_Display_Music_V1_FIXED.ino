@@ -2326,6 +2326,12 @@ void processAudioCommands()
   uint8_t processed=0;
   while(processed<8 && xQueueReceive(audioCommandQueue,&c,0)==pdTRUE)
   {
+    if(uploadActive && c.type!=AC_STOP)
+    {
+      if(c.acknowledge && audioCommandAck)xSemaphoreGive(audioCommandAck);
+      ++processed;
+      continue;
+    }
     switch(c.type)
     {
       case AC_PLAY:
