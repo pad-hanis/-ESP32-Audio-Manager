@@ -2380,6 +2380,27 @@ void serviceAudio()
 }
 
 
+void controlTask(void* parameter)
+{
+  for(;;)
+  {
+    if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);
+    webServer.handleClient();
+    processJoystick();
+    checkAlarms();
+    if(sdMutex)xSemaphoreGive(sdMutex);
+
+    if(rtcAvailable&&millis()-lastRtcRefresh>60000)
+    {
+      lastRtcRefresh=millis();
+      DateTime rt=rtc.now();
+      setSystemClockFromDateTime(rt);
+      clockValid=true;
+    }
+    vTaskDelay(pdMS_TO_TICKS(1));
+  }
+}
+
 // ============================================================
 // SETUP
 // ============================================================
@@ -2429,6 +2450,10 @@ void setup()
   setupStorage();
   initializeAudioSubsystem();
   alarmMutex=xSemaphoreCreateMutex();
+  audioCommandQueue=xQueueCreate(12,sizeof(AudioCommand));
+  audioCommandAck=xSemaphoreCreateBinary();
+  sdMutex=xSemaphoreCreateMutex();
+  if(!audioCommandQueue||!audioCommandAck||!sdMutex) Serial.println("[RTOS] ERROR: audio queue/SD mutex allocation failed");
   RelayWire.begin(RELAY_SDA_PIN,RELAY_SCL_PIN,100000);
   RelayWire.beginTransmission(RELAY_PCF_ADDRESS);
   RelayWire.write((uint8_t)0xFF);
@@ -2482,10 +2507,11 @@ void setup()
   setupWebServer();
 
   Serial.println();
+  Serial.println("[READY] Control task: Core 0 | Audio decoder: Core 1");
+  if(audioCommandQueue&&audioCommandAck&&sdMutex)
+    xTaskCreatePinnedToCore(controlTask,"controlTask",8192,nullptr,2,&controlTaskHandle,0);
 
-  Serial.println(
-    "[READY] Connect to WiFi:"
-  );
+  Serial.println("[READY] Connect to WiFi:");
 
   Serial.println(
     AP_SSID
