@@ -250,6 +250,7 @@ uint32_t activeAlarmId = 0;
 TwoWire RelayWire(1);
 String relayNames[8] = {"رله ۱","رله ۲","رله ۳","رله ۴","رله ۵","رله ۶","رله ۷","رله ۸"};
 uint8_t lastRelayOutput = 0xFF;
+bool relayOutputKnown = false;
 SemaphoreHandle_t alarmMutex = nullptr;
 TaskHandle_t relayTaskHandle = nullptr;
 
@@ -659,11 +660,11 @@ bool relayScheduleActive(const AlarmItem& a, const struct tm& nowFields)
 void writeRelayMask(uint8_t activeMask)
 {
   const uint8_t output=(uint8_t)~activeMask;
-  if(output==lastRelayOutput) return;
+  if(relayOutputKnown && output==lastRelayOutput) return;
   RelayWire.beginTransmission(RELAY_PCF_ADDRESS);
   RelayWire.write(output);
   const uint8_t err=RelayWire.endTransmission();
-  if(err==0) lastRelayOutput=output;
+  if(err==0){lastRelayOutput=output;relayOutputKnown=true;}
   else Serial.printf("[RELAY] PCF8574 write failed: %u\n",err);
 }
 
@@ -2465,7 +2466,7 @@ void setup()
   RelayWire.begin(RELAY_SDA_PIN,RELAY_SCL_PIN,100000);
   RelayWire.beginTransmission(RELAY_PCF_ADDRESS);
   RelayWire.write((uint8_t)0xFF);
-  if(RelayWire.endTransmission()==0) lastRelayOutput=0xFF;
+  if(RelayWire.endTransmission()==0){lastRelayOutput=0xFF;relayOutputKnown=true;}
   else Serial.println("[RELAY] PCF8574 not detected at 0x20");
   if(sdReady) loadRelayNames();
   if(alarmMutex) xTaskCreatePinnedToCore(relaySchedulerTask,"relayScheduler",4096,nullptr,2,&relayTaskHandle,0);
