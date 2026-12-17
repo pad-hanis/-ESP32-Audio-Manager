@@ -2175,11 +2175,34 @@ void setupTft()
 }
 
 // ============================================================
+// SD-LOCKED WEB HANDLERS
+// Only handlers that actually access the SD card take sdMutex.
+// Lightweight controls/status requests must not block the decoder.
+// ============================================================
+
+void handleFolderLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleFolder();if(sdMutex)xSemaphoreGive(sdMutex);}
+void handleDeleteLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleDelete();if(sdMutex)xSemaphoreGive(sdMutex);}
+void handleUploadLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleUpload();if(sdMutex)xSemaphoreGive(sdMutex);}
+void handleApiListLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleApiList();if(sdMutex)xSemaphoreGive(sdMutex);}
+void handleAlarmAddLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleAlarmAdd();if(sdMutex)xSemaphoreGive(sdMutex);}
+void handleAlarmDeleteLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleAlarmDelete();if(sdMutex)xSemaphoreGive(sdMutex);}
+void handleAlarmToggleLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleAlarmToggle();if(sdMutex)xSemaphoreGive(sdMutex);}
+void handleRelayNamesPostLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleRelayNamesPost();if(sdMutex)xSemaphoreGive(sdMutex);}
+void handleDownloadLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleDownload();if(sdMutex)xSemaphoreGive(sdMutex);}
+void handleRenameLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleRename();if(sdMutex)xSemaphoreGive(sdMutex);}
+void handleCopyLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleCopy();if(sdMutex)xSemaphoreGive(sdMutex);}
+void handleMoveLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleMove();if(sdMutex)xSemaphoreGive(sdMutex);}
+void handleMakeFolderLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleMakeFolder();if(sdMutex)xSemaphoreGive(sdMutex);}
+void handleRemoveFolderLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleRemoveFolder();if(sdMutex)xSemaphoreGive(sdMutex);}
+void handleSeekLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleSeek();if(sdMutex)xSemaphoreGive(sdMutex);}
+
+// ============================================================
 // WEB SERVER SETUP
 // ============================================================
 
 void setupWebServer()
 {
+  // Fast routes stay completely outside the SD mutex.
   webServer.on("/", HTTP_GET, handleMusicRoot);
   webServer.on("/music", HTTP_GET, handleMusicRoot);
   webServer.on("/play", HTTP_GET, handlePlay);
@@ -2188,30 +2211,32 @@ void setupWebServer()
   webServer.on("/next", HTTP_GET, handleNext);
   webServer.on("/prev", HTTP_GET, handlePrevious);
   webServer.on("/playfile", HTTP_GET, handlePlayFile);
-  webServer.on("/folder", HTTP_GET, handleFolder);
   webServer.on("/mode", HTTP_GET, handleMode);
   webServer.on("/volume", HTTP_GET, handleVolume);
-  webServer.on("/delete", HTTP_GET, handleDelete);
-  webServer.on("/upload", HTTP_POST, handleUploadDone, handleUpload);
   webServer.on("/eq", HTTP_GET, handleEQ);
-  webServer.on("/seek", HTTP_GET, handleSeek);
   webServer.on("/api/status", HTTP_GET, handleApiStatus);
-  webServer.on("/api/list", HTTP_GET, handleApiList);
   webServer.on("/api/time", HTTP_GET, handleApiTime);
   webServer.on("/api/alarms", HTTP_GET, handleApiAlarms);
   webServer.on("/api/relay-names", HTTP_GET, handleApiRelayNames);
-  webServer.on("/relay/names", HTTP_POST, handleRelayNamesPost);
   webServer.on("/api/mp3", HTTP_GET, handleApiMp3);
-  webServer.on("/download", HTTP_GET, handleDownload);
-  webServer.on("/rename", HTTP_GET, handleRename);
-  webServer.on("/copy", HTTP_GET, handleCopy);
-  webServer.on("/move", HTTP_GET, handleMove);
-  webServer.on("/mkdir", HTTP_GET, handleMakeFolder);
-  webServer.on("/rmdir", HTTP_GET, handleRemoveFolder);
   webServer.on("/clock", HTTP_POST, handleClockPost);
-  webServer.on("/alarm/add", HTTP_POST, handleAlarmAdd);
-  webServer.on("/alarm/delete", HTTP_POST, handleAlarmDelete);
-  webServer.on("/alarm/toggle", HTTP_POST, handleAlarmToggle);
+
+  // SD-backed routes take the mutex only for the duration of their handler.
+  webServer.on("/folder", HTTP_GET, handleFolderLocked);
+  webServer.on("/delete", HTTP_GET, handleDeleteLocked);
+  webServer.on("/upload", HTTP_POST, handleUploadDone, handleUploadLocked);
+  webServer.on("/seek", HTTP_GET, handleSeekLocked);
+  webServer.on("/api/list", HTTP_GET, handleApiListLocked);
+  webServer.on("/relay/names", HTTP_POST, handleRelayNamesPostLocked);
+  webServer.on("/download", HTTP_GET, handleDownloadLocked);
+  webServer.on("/rename", HTTP_GET, handleRenameLocked);
+  webServer.on("/copy", HTTP_GET, handleCopyLocked);
+  webServer.on("/move", HTTP_GET, handleMoveLocked);
+  webServer.on("/mkdir", HTTP_GET, handleMakeFolderLocked);
+  webServer.on("/rmdir", HTTP_GET, handleRemoveFolderLocked);
+  webServer.on("/alarm/add", HTTP_POST, handleAlarmAddLocked);
+  webServer.on("/alarm/delete", HTTP_POST, handleAlarmDeleteLocked);
+  webServer.on("/alarm/toggle", HTTP_POST, handleAlarmToggleLocked);
   webServer.onNotFound(handleNotFound);
 
   webServer.begin();
@@ -2428,11 +2453,11 @@ void controlTask(void* parameter)
 {
   for(;;)
   {
-    // Web/SD operations are serialized against the audio task by a FreeRTOS
-    // mutex. Priority inheritance lets this task finish a short SD operation
-    // promptly when the higher-priority audio task is waiting for the card.
-    if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);
+    // Dispatch HTTP first. Only SD-backed route wrappers acquire sdMutex;
+    // volume, playback, status and tab-navigation requests do not block audio.
     webServer.handleClient();
+
+    if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);
     processJoystick();
     checkAlarms();
     if(sdMutex)xSemaphoreGive(sdMutex);
