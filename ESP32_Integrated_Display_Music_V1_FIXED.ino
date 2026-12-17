@@ -2273,10 +2273,10 @@ void initializeAudioSubsystem(){
   Serial.printf("[AUDIO] I2S pins BCLK=%d LRC=%d DOUT=%d | %d MP3 files\n",I2S_BCLK,I2S_LRC,I2S_DOUT,playlistCount);
 }
 
-void togglePlayPause(){
-  if(playing && mp3){ if(audioOutput)audioOutput->stop(); paused=true;playing=false;Serial.println("[JOY] PAUSE"); }
-  else if(paused){ if(audioOutput && audioOutput->begin()){paused=false;playing=true;Serial.println("[JOY] RESUME");} }
-  else if(currentIndex>=0 && currentIndex<playlistCount){ playCurrent(); }
+void togglePlayPause()
+{
+  AudioCommand c={}; c.type=AC_TOGGLE;
+  if(!queueAudioCommand(c)) Serial.println("[JOY] Audio command queue full");
 }
 
 void processJoystick(){
@@ -2297,8 +2297,8 @@ void processJoystick(){
       else if(dir==1){requestedVolumeGain=constrain(volumeGain+0.05f,0.0f,3.0f);volumeChangePending=true;}
       drawMusicTftScreen(true);
     }else{
-      if(dir==2 && playlistCount>0){currentIndex=(currentIndex-1+playlistCount)%playlistCount;playCurrent();}
-      else if(dir==3 && playlistCount>0){currentIndex=(currentIndex+1)%playlistCount;playCurrent();}
+      if(dir==2 && playlistCount>0){AudioCommand c={};c.type=AC_PREVIOUS;queueAudioCommand(c);}
+      else if(dir==3 && playlistCount>0){AudioCommand c={};c.type=AC_NEXT;queueAudioCommand(c);}
       else if(dir==-1){requestedVolumeGain=constrain(volumeGain-0.05f,0.0f,3.0f);volumeChangePending=true;}
       else if(dir==1){requestedVolumeGain=constrain(volumeGain+0.05f,0.0f,3.0f);volumeChangePending=true;}
     }
@@ -2309,7 +2309,7 @@ void processJoystick(){
   if(swDown&&!joyButtonHandled&&now-joyButtonDownAt>=850){joyButtonHandled=true; if(musicUiVisible){restoreTftEditorImage();Serial.println("[JOY] Music menu closed");}else{musicUiVisible=true;if(currentIndex<0&&playlistCount>0)currentIndex=0;musicUiSelection=max(0,currentIndex);drawMusicTftScreen(true);Serial.println("[JOY] Music menu opened");}}
   if(!swDown&&joySwitchWasDown&&!joyButtonHandled&&now-joyButtonDownAt>35){
     if(musicUiVisible && musicUiSelection>=0 && musicUiSelection<playlistCount){
-      if(currentIndex!=musicUiSelection || currentTrack!=playlist[musicUiSelection]){currentIndex=musicUiSelection;playCurrent();}
+      if(currentIndex!=musicUiSelection || currentTrack!=playlist[musicUiSelection]){AudioCommand c={};c.type=AC_PLAY_INDEX;c.value=musicUiSelection;queueAudioCommand(c);}
       else togglePlayPause();
       drawMusicTftScreen(true);
     } else togglePlayPause();
