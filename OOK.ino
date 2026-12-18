@@ -205,7 +205,6 @@ static void wakeTftDisplay() {
     musicUiRedrawPending = true;
     tftMusicFrameReady = false;
     tftRelayFrameReady = false;
-    physicalMenuFrameReady = false;
   }
   lastValidJoystickActivityMs = millis();
 }
