@@ -361,7 +361,7 @@ void secDevice(){if(!needAdmin())return;String m=normMac(webServer.arg("mac")),a
 void secPermissions(){if(!needAdmin())return;String m=normMac(webServer.arg("mac"));int ix=(int)knownDeviceIndex(m);if(ix<0||ix>=knownDeviceCount){webServer.send(404,"application/json","{\"ok\":false,\"error\":\"device_not_found\"}");return;}if(!hasMac(m,employeeMacs,employeeCount)){webServer.send(403,"application/json","{\"ok\":false,\"error\":\"device_not_employee\"}");return;}if(webServer.method()==HTTP_GET){webServer.send(200,"application/json","{\"ok\":true,\"role\":\""+jsonEscape(knownDeviceRoles[ix])+"\",\"permissions\":"+String(knownDevicePerms[ix])+"}");return;}String role=webServer.arg("role");role.trim();long mask=webServer.arg("permissions").toInt();if(!role.length()||role.length()>32||mask<0||mask>SEC_PERM_ALL){webServer.send(400,"application/json","{\"ok\":false,\"error\":\"invalid_role_or_permissions\"}");return;}knownDeviceRoles[ix]=role;knownDevicePerms[ix]=(uint16_t)mask;if(!saveSec()){webServer.send(500,"application/json","{\"ok\":false,\"error\":\"save_failed\"}");return;}secLog("PERMISSIONS_UPDATED",m+" "+role+" "+String(mask));webServer.send(200,"application/json","{\"ok\":true}");}
 void secEvent(WiFiEvent_t e,WiFiEventInfo_t i){if(e==ARDUINO_EVENT_WIFI_AP_STACONNECTED&&apStationQueue){PendingApStation p={};memcpy(p.mac,i.wifi_ap_staconnected.mac,6);p.aid=i.wifi_ap_staconnected.aid;xQueueSend(apStationQueue,&p,0);}}
 void secProcess(){if(!apStationQueue)return;PendingApStation p;while(xQueueReceive(apStationQueue,&p,0)==pdTRUE){String m=macText(p.mac);if(!secAllowed(m)){esp_wifi_deauth_sta(p.aid);secLog("STATION_BLOCKED",m);}}}
-void secWifiRestart(){if(!wifiRestartPending||(int32_t)(millis()-wifiRestartAt)<0)return;wifiRestartPending=false;WiFi.softAPdisconnect(true);vTaskDelay(pdMS_TO_TICKS(250));bool ok=WiFi.softAP(wifiSsid.c_str(),wifiPassword.c_str(),6,false,4);Serial.printf("[WIFI] Restart %s SSID=%s\n",ok?"OK":"FAILED",wifiSsid.c_str());}
+void secWifiRestart(){if(!wifiRestartPending||(int32_t)(millis()-wifiRestartAt)<0)return;wifiRestartPending=false;WiFi.softAPdisconnect(true);vTaskDelay(pdMS_TO_TICKS(250));bool ok=WiFi.softAP(wifiSsid.c_str(),wifiPassword.c_str(),6,false,AP_MAX_CLIENTS);Serial.printf("[WIFI] Restart %s SSID=%s\n",ok?"OK":"FAILED",wifiSsid.c_str());}
 
 
 // ============================================================
@@ -434,6 +434,8 @@ void setupStorage()
 
 const char* WIFI_SSID = "Padhanis Audio";
 const char* WIFI_PASS = "12345678";
+// تعداد دستگاه‌های مجاز برای اتصال هم‌زمان به Access Point.
+static constexpr uint8_t AP_MAX_CLIENTS = 8;
 
 // Optional DS3231 RTC: SDA=GPIO21, SCL=GPIO32.
 #define RTC_SDA 21
@@ -2017,7 +2019,7 @@ updateHeaderClock();setInterval(updateHeaderClock,1000);
 $('#globalPlayPause')?.addEventListener('click',async()=>{try{const r=await req('/toggle');if(!r.ok)throw Error();await status()}catch(_){toast('فرمان پخش یا مکث ارسال نشد',true)}});
 $('#copyRtcClock')?.addEventListener('click',async()=>{const b=$('#copyRtcClock');b.disabled=true;try{await loadTime();if(!TM)throw Error('rtc');toast('زمان دقیق از ماژول RTC خوانده شد و ساعت سربرگ با همان زمان هماهنگ شد')}catch(e){toast('خواندن ساعت ماژول RTC ناموفق بود',true)}finally{b.disabled=false}});
 $('#setRtcClock')?.addEventListener('click',async()=>{const date=$('#manualRtcDate').value,time=$('#manualRtcTime').value;if(!date||!time){toast('تاریخ و ساعت را کامل وارد کنید',true);return}const [y,m,d]=date.split('-').map(Number),[hh,mm,ss=0]=time.split(':').map(Number);const b=$('#setRtcClock');b.disabled=true;try{const r=await req('/api/time',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({y,m,d,h:hh,i:mm,s:ss})});if(!r.ok)throw Error();await loadTime();toast('تاریخ و ساعت در ماژول RTC ثبت شد')}catch(e){toast('ثبت ساعت در ماژول RTC ناموفق بود',true)}finally{b.disabled=false}});
-async function status(){try{const r=await req('/api/status');if(!r.ok)throw Error('status');S=await r.json();fails=0;setConn(true,'متصل');renderHome();if(page==='settings'){renderSettings()}}catch(e){fails++;if(fails>1)S=null;setConn(false,fails>1?'ارتباط با ESP32 قطع است':'در انتظار ESP32…');renderHome()}}
+async function status(timeoutMs=7000){try{const r=await req('/api/status',{},timeoutMs);if(!r.ok)throw Error('status');S=await r.json();fails=0;setConn(true,'متصل');renderHome();if(page==='settings'){renderSettings()}}catch(e){fails++;if(fails>1)S=null;setConn(false,fails>1?'ارتباط با ESP32 قطع است':'در انتظار ESP32…');renderHome()}}
 async function loadTime(){try{const r=await req('/api/time');tmOK=r.ok;TM=r.ok?await r.json():null;deviceClockSyncMs=TM?performance.now():0}catch(e){tmOK=false;TM=null;deviceClockSyncMs=0}updateHeaderClock();if(page==='home')renderHome()}
 function mmss(ms){ms=Math.max(0,Math.floor((Number(ms)||0)/1000));return String(Math.floor(ms/60)).padStart(2,'0')+':'+String(ms%60).padStart(2,'0')}
 function setVolTint(el){if(!el)return;el.style.background='linear-gradient(90deg,#319b65 0%,#319b65 50%,#e69a2d 50%,#e69a2d 83.333%,#cf4545 83.333%,#cf4545 100%)'}
@@ -2131,7 +2133,7 @@ function applySettingsLock(){const section=$('#settings'),toggle=$('#settingsLoc
 (()=>{const toggle=$('#settingsLock');if(!toggle)return;toggle.checked=localStorage.getItem('padhanis_settings_locked')==='1';toggle.addEventListener('change',()=>{localStorage.setItem('padhanis_settings_locked',toggle.checked?'1':'0');applySettingsLock();});applySettingsLock();})();
 ['seekEnable','volumeEnable','relayEnable','eqLock'].forEach(id=>{const el=$('#'+id);if(el){const saved=localStorage.getItem('padhanis_'+id);if(saved!==null)el.checked=saved==='1';el.addEventListener('change',()=>{localStorage.setItem('padhanis_'+id,el.checked?'1':'0');applySectionLocks();});}});
 function secGetToken(){return localStorage.getItem('padh_admin_token')||sessionStorage.getItem('padh_admin_token')||'';}function secStoreToken(token){if(localStorage.getItem('padh_admin_ask_each')==='1'){sessionStorage.setItem('padh_admin_token',token);localStorage.removeItem('padh_admin_token')}else{localStorage.setItem('padh_admin_token',token);sessionStorage.removeItem('padh_admin_token')}}function secClearToken(){localStorage.removeItem('padh_admin_token');sessionStorage.removeItem('padh_admin_token')}function route(){page=(location.hash||'#home').slice(1);if(!$('#'+page))page='home';if(page==='settings'&&!secGetToken()){page='connections';history.replaceState(null,'','#connections');toast('تنظیمات دستگاه فقط برای مدیران قابل دسترسی است؛ ابتدا از بخش اتصالات وارد مدیریت شوید.',true)}$$('.pg').forEach(s=>s.classList.toggle('on',s.id===page));$$('#tabs a').forEach(a=>{const on=a.getAttribute('href')==='#'+page;a.classList.toggle('on',on);if(on)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});const names={home:'داشبورد',player:'پخش موسیقی',alarms:'زنگ‌ها و برنامه‌ها',files:'مدیریت کارت حافظه',today:'برنامه امروز',connections:'اتصالات',settings:'تنظیمات'};$('#pagetitle').textContent=names[page]||names.home;if(page==='home'){loadRelayNames()}else if(page==='alarms'){loadAlarms();loadAlarmFiles();loadTime();loadRelayNames()}else if(page==='player'){loadFiles()}else if(page==='files')loadFiles();else if(page==='today')renderToday();else if(page==='connections')secRefresh();else if(page==='settings'){renderSettings();loadRelayNames();loadJoyMap();loadDisplaySettings();loadJoySensitivity();loadTheme();loadDeviceColors()}}
-$$('#tabs a').forEach(a=>a.addEventListener('click',e=>{e.preventDefault();const target=a.getAttribute('href');if(!target)return;if(location.hash===target)route();else location.hash=target;}));addEventListener('hashchange',route);document.addEventListener('visibilitychange',()=>{if(!document.hidden){status();loadTime()}});setInterval(()=>{if(!busy&&!document.hidden)status()},6000);// زمان از RTC خوانده می‌شود؛ نمایشگر با همان نمونه محلی جلو می‌رود و درخواست دوره‌ای ندارد.(async()=>{await status();await loadTime();await loadTheme();route()})();
+$$('#tabs a').forEach(a=>a.addEventListener('click',e=>{e.preventDefault();const target=a.getAttribute('href');if(!target)return;if(location.hash===target)route();else location.hash=target;}));addEventListener('hashchange',route);document.addEventListener('visibilitychange',()=>{if(!document.hidden){status();loadTime()}});setInterval(()=>{if(!busy&&!document.hidden)status()},6000);// زمان از RTC خوانده می‌شود؛ نمایشگر با همان نمونه محلی جلو می‌رود و درخواست دوره‌ای ندارد.(async()=>{await status(2500);route();void loadTime();void loadTheme()})();
 
 
 async function secCall(path,obj){const opt={method:obj?'POST':'GET',headers:{'X-Admin-Token':secGetToken()}};if(obj){opt.headers['Content-Type']='application/x-www-form-urlencoded';opt.body=new URLSearchParams(obj)}return fetch(path,opt)}
@@ -4534,7 +4536,7 @@ void setup()
   WiFi.setSleep(false);
 
   loadSec();apStationQueue=xQueueCreate(12,sizeof(PendingApStation));WiFi.onEvent(secEvent);
-  bool apStarted = WiFi.softAP(wifiSsid.c_str(), wifiPassword.c_str(), 6, false, 4);
+  bool apStarted = WiFi.softAP(wifiSsid.c_str(), wifiPassword.c_str(), 6, false, AP_MAX_CLIENTS);
 
   if (apStarted)
   {
@@ -4579,7 +4581,7 @@ void setup()
     if(audioOk!=pdPASS){audioTaskHandle=nullptr;Serial.println("[RTOS] ERROR: audio task creation failed; loop fallback will be used");}
 
     // وب‌سرور اول ساخته می‌شود؛ در صورت شکست، controlTask مسیر جایگزین دارد.
-    BaseType_t webOk=xTaskCreatePinnedToCore(webTask,"webTask",8192,nullptr,1,&webTaskHandle,0);
+    BaseType_t webOk=xTaskCreatePinnedToCore(webTask,"webTask",8192,nullptr,3,&webTaskHandle,0);
     if(webOk!=pdPASS){webTaskHandle=nullptr;Serial.println("[RTOS] ERROR: web task creation failed; control task fallback enabled");}
 
     BaseType_t controlOk=xTaskCreatePinnedToCore(controlTask,"controlTask",8192,nullptr,2,&controlTaskHandle,0);
