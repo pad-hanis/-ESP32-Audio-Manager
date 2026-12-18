@@ -3980,7 +3980,7 @@ static void physicalMenuSelect(){
     if(yes){
       if(kind==1){highVolumeConfirmed=true;requestPhysicalVolume(target);}
       else if(kind==2){if(!performFactoryReset()){factoryResetPending=false;Serial.println("[RESET] Factory reset failed; SD may be busy");}}
-      else if(kind==3){adminCount=whiteCount=blackCount=0;whiteFilterEnabled=false;blackFilterEnabled=false;adminPassword="0000";adminSessionToken="";bool saved=saveSec();publicResetRequested=false;secLog(saved?"PUBLIC_RESET_CONFIRMED":"PUBLIC_RESET_SAVE_FAILED");}
+      else if(kind==3){adminCount=whiteCount=blackCount=employeeCount=0;whiteFilterEnabled=false;blackFilterEnabled=false;adminPassword="0000";adminSessionToken="";bool saved=saveSec();publicResetRequested=false;secLog(saved?"PUBLIC_RESET_CONFIRMED":"PUBLIC_RESET_SAVE_FAILED");}
     }else if(kind==2)factoryResetPending=false;
     else if(kind==3){publicResetRequested=false;secLog("PUBLIC_RESET_CANCELLED");}
     physicalMenuPage=MENU_CLOSED;physicalMenuFrameReady=false;tftMusicFrameReady=false;tftRelayFrameReady=false;musicUiRedrawPending=true;
