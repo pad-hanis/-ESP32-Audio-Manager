@@ -3206,7 +3206,7 @@ void appendAllPathsJson(String& out,const String& folder,int depth,bool& first){
 }
 void handleApiAllFiles(){String j="[";bool first=true;appendAllPathsJson(j,"/",0,first);j+="]";webServer.sendHeader("Cache-Control","no-store");webServer.send(200,"application/json; charset=utf-8",j);}
 static bool takeWebSdLock(uint32_t waitMs=1200);
-void handleApiAllFilesLocked(){if(!takeWebSdLock(1800))return;handleApiAllFiles();if(sdMutex)xSemaphoreGive(sdMutex);}
+void handleApiAllFilesLocked(){if(sdMutex&&xSemaphoreTake(sdMutex,pdMS_TO_TICKS(1800))!=pdTRUE){webServer.send(503,"application/json; charset=utf-8","{\"ok\":false,\"reason\":\"sd_busy\",\"retry\":true}");return;}handleApiAllFiles();if(sdMutex)xSemaphoreGive(sdMutex);}
 
 bool validFolderName(String n)
 {
