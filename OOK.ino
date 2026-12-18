@@ -246,7 +246,14 @@ void removeAdmin(String m){for(int i=0;i<adminCount;i++)if(adminMacs[i]==m){for(
 void parseMacs(String raw,String*a,uint8_t&n,uint8_t mx){n=0;while(raw.length()&&n<mx){int p=raw.indexOf(',');String m=normMac(p<0?raw:raw.substring(0,p));if(p<0)raw="";else raw.remove(0,p+1);if(m.length()&&!hasMac(m,a,n))a[n++]=m;}}
 bool saveSec(){
   if(!securityPrefs.begin("padhsec",false)) return false;
-  // Preferences::putString() returns the string length; an empty string can\n  // be stored successfully while returning 0. Verify key existence and value\n  // instead of treating a zero-length value as a failed write.\n  auto putChecked=[&](const char* key,const String& value)->bool {\n    securityPrefs.putString(key,value);\n    return securityPrefs.isKey(key) && securityPrefs.getString(key,"")==value;\n  };\n  String a,w,b;
+  // Preferences::putString() returns the string length; an empty string can
+  // be stored successfully while returning 0. Verify key existence and value
+  // instead of treating a zero-length value as a failed write.
+  auto putChecked=[&](const char* key,const String& value)->bool {
+    securityPrefs.putString(key,value);
+    return securityPrefs.isKey(key) && securityPrefs.getString(key,"")==value;
+  };
+  String a,w,b;
   for(int i=0;i<adminCount;i++){if(i)a+=",";a+=adminMacs[i];}
   for(int i=0;i<whiteCount;i++){if(i)w+=",";w+=whiteMacs[i];}
   for(int i=0;i<blackCount;i++){if(i)b+=",";b+=blackMacs[i];}
