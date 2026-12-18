@@ -2806,7 +2806,7 @@ static void drawMusicStaticFrame(){
   tft.setTextColor(TFT_WHITE,TFT_BLACK);tft.setCursor(x+8,187);tft.print("VOLUME");
   tft.drawRoundRect(x+60,184,w-72,9,3,TFT_DARKGREY);
   tft.setTextColor(TFT_CYAN,TFT_BLACK);tft.setCursor(x+8,207);tft.print("TRACK");
-  tft.setTextColor(TFT_DARKGREY,TFT_BLACK);tft.setCursor(x+7,TFT_UI_H-14);tft.print("UP/DOWN: TRACK  LEFT/RIGHT: VOL");
+  tft.setTextColor(TFT_DARKGREY,TFT_BLACK);tft.setCursor(x+7,TFT_UI_H-14);tft.print("3 CLICKS: OPEN MENU");
   tftMusicFrameReady=true;tftCachedTrack="\x01";tftCachedStatus=-1;tftCachedVolume=-1;tftCachedTrackNo=-1;tftCachedProgress=-1;tftCachedVolumePixels=-1;tftCachedSecond=0xFFFFFFFFUL;tftCachedDurationSecond=0xFFFFFFFFUL;
 }
 
@@ -2849,7 +2849,7 @@ static void drawRelayCell(uint8_t i,uint8_t active){
 void drawRelayTftScreen(bool force=false){
   uint32_t now=millis();if(!force&&tftRelayFrameReady&&now-musicUiLastDraw<50)return;musicUiLastDraw=now;
   uint8_t active=(uint8_t)relayEffectiveMask;
-  if(force||!tftRelayFrameReady){tft.fillScreen(TFT_BLACK);tft.fillRect(TFT_UI_X,0,TFT_UI_W,28,TFT_DARKCYAN);tft.setTextColor(TFT_WHITE,TFT_DARKCYAN);tft.setTextSize(2);tft.setCursor(TFT_UI_X+8,6);tft.print("PADHANIS");tft.setTextSize(1);tft.setTextColor(TFT_CYAN,TFT_BLACK);tft.setCursor(TFT_UI_X+5,TFT_UI_H-14);tft.print("ARROWS: SELECT  CLICK: TOGGLE");tftRelayFrameReady=true;tftCachedRelaySelection=-1;for(int i=0;i<8;i++){tftCachedRelayState[i]=-1;tftCachedRelayNames[i]="";}}
+  if(force||!tftRelayFrameReady){tft.fillScreen(TFT_BLACK);tft.fillRect(TFT_UI_X,0,TFT_UI_W,28,TFT_DARKCYAN);tft.setTextColor(TFT_WHITE,TFT_DARKCYAN);tft.setTextSize(2);tft.setCursor(TFT_UI_X+8,6);tft.print("PADHANIS");tft.setTextSize(1);tft.setTextColor(TFT_CYAN,TFT_BLACK);tft.setCursor(TFT_UI_X+5,TFT_UI_H-14);tft.print("3 CLICKS: OPEN MENU");tftRelayFrameReady=true;tftCachedRelaySelection=-1;for(int i=0;i<8;i++){tftCachedRelayState[i]=-1;tftCachedRelayNames[i]="";}}
   for(uint8_t i=0;i<8;i++){bool state=(active&(1U<<i))!=0;if(tftCachedRelayState[i]!=(state?1:0)||tftCachedRelayNames[i]!=relayNames[i]||tftCachedRelaySelection==(int)i||relayTftSelection==i)drawRelayCell(i,active);}
   tftCachedRelaySelection=relayTftSelection;
 }
