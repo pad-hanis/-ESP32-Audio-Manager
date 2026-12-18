@@ -99,6 +99,15 @@ static void wakeTftDisplay();
 static void serviceTftPower();
 void handleApiJoystick();
 static void handleApiJoySensitivity();
+static void startPhysicalConfirmation(uint8_t kind,float gain=0.0f);
+static bool performFactoryReset();
+static bool requestPhysicalVolume(float gain);
+static volatile bool factoryResetPending=false;
+static uint32_t factoryResetGeneration=0;
+static uint32_t physicalConfirmStartedMs=0;
+static uint8_t physicalConfirmKind=0; // 1=high volume, 2=factory reset
+static float physicalConfirmVolume=0.0f;
+static bool highVolumeConfirmed=false;
 
 // ============================================================
 // TFT
@@ -1650,6 +1659,7 @@ select{border-color:#c9bea4!important;color-scheme:light}
     <article class="card"><h2>شخصی‌سازی رنگ بخش‌ها</h2><p class="note">برای هر بخش، رنگ عنوان‌ها و رنگ نوار سربرگ مستقل است. تغییر رنگ در پیش‌نمایش همین صفحه دیده می‌شود.</p><div id="themeColors" class="list"></div><button id="saveTheme" class="primary" type="button">ذخیره رنگ‌ها</button></article>
     <article class="card"><h2>رنگ‌بندی نمایشگر فیزیکی</h2><p class="note">این دو رنگ فقط روی نمایشگر TFT دستگاه اعمال می‌شوند؛ رنگ‌بندی پنل وب و بخش‌های سایت را تغییر نمی‌دهند. برای انتخاب دقیق، یک تصویر از گالری گوشی باز کنید و روی نقطهٔ رنگ دلخواه بزنید.</p><div class="formrow"><div class="field"><label for="deviceColorTarget">رنگی که می‌خواهید تغییر کند</label><select id="deviceColorTarget"><option value="header">زمینه نوار بالایی PADHANIS</option><option value="brandText">رنگ نوشته PADHANIS</option></select></div><div class="field"><label>قطره‌چکان رنگ</label><input id="deviceColorImage" type="file" accept="image/*" hidden><button id="openColorGallery" type="button"><svg viewBox="0 0 24 24" width="19" height="19" style="vertical-align:-4px;margin-left:6px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round"><path d="m14 4 6 6M12.5 5.5l6 6-8.5 8.5H4v-6zM4 20h7"/></svg>باز کردن گالری و انتخاب رنگ</button></div></div><canvas id="deviceColorCanvas" class="color-sample-canvas" hidden></canvas><div class="device-color-preview"><span id="deviceColorSwatch" class="device-color-swatch"></span><span id="deviceColorHex">#008B8B</span><span id="deviceColorTargetLabel">زمینه نوار بالایی PADHANIS</span></div><button id="saveDeviceColors" class="primary" type="button">ذخیره رنگ‌های نمایشگر فیزیکی</button></article>
     <article class="card"><h2>تنظیم سریع</h2><p class="muted small">این عمل صدا را روی ۲۵٪ تنظیم می‌کند و حالت پخش را به «یک‌بار» برمی‌گرداند.</p><button id="reset" class="primary">بازگردانی تنظیم پخش</button></article>
+    <article class="card"><h2>بازنشانی کارخانه‌ای</h2><p class="note">همه تنظیمات ذخیره‌شده دستگاه، رنگ‌بندی‌ها، تنظیمات نمایشگر و جوی‌استیک، نام رله‌ها و اکولایزر به مقادیر اولیه برمی‌گردند. فایل‌های موسیقی کارت حافظه حذف نمی‌شوند. پس از تأیید این صفحه، تأیید نهایی باید با جوی‌استیک روی خود دستگاه انجام شود.</p><button id="factoryReset" class="danger" type="button">درخواست بازنشانی کارخانه‌ای</button></article>
   </section>
   <div class="footnote">PADHANIS AUDIO · ESP32 LOCAL WEB INTERFACE</div>
 </main>
@@ -1678,14 +1688,15 @@ updateHeaderClock();setInterval(updateHeaderClock,1000);
 async function status(){try{const r=await req('/api/status');if(!r.ok)throw Error('status');S=await r.json();fails=0;setConn(true,'متصل');renderHome();if(page==='settings'){renderSettings()}}catch(e){fails++;if(fails>1)S=null;setConn(false,fails>1?'ارتباط با ESP32 قطع است':'در انتظار ESP32…');renderHome()}}
 async function loadTime(){try{const r=await req('/api/time');tmOK=r.ok;TM=r.ok?await r.json():null;deviceClockSyncMs=TM?Date.now():0}catch(e){tmOK=false;TM=null;deviceClockSyncMs=0}updateHeaderClock();if(page==='home')renderHome()}
 function mmss(ms){ms=Math.max(0,Math.floor((Number(ms)||0)/1000));return String(Math.floor(ms/60)).padStart(2,'0')+':'+String(ms%60).padStart(2,'0')}
-function setVolTint(el){if(!el)return;el.style.background='linear-gradient(90deg,#b79d62 0%,#b79d62 83.333%,#d3bd8b 83.333%,#d3bd8b 91.667%,#c96b65 91.667%,#c96b65 100%)'}
+function setVolTint(el){if(!el)return;el.style.background='linear-gradient(90deg,#319b65 0%,#319b65 50%,#e69a2d 50%,#e69a2d 83.333%,#cf4545 83.333%,#cf4545 100%)'}
+async function setWebVolume(value){value=Math.max(0,Math.min(120,Number(value)||0));try{let r=await req('/volume?v='+value);if(r.status===409){if(!confirm('بلندی صدا از ۱۰۰٪ بیشتر می‌شود. افزایش صدا ممکن است به بلندگو آسیب بزند. ادامه می‌دهید؟')){await status();return false;}r=await req('/volume?v='+value+'&confirm=1')}if(!r.ok)throw Error('volume');await status();return true}catch(_){toast('تغییر بلندی صدا ناموفق بود',true);return false}}
 function renderHome(){const ok=!!S;if(ok){const dur=Number(S.durationMs)||0,pos=Number(S.positionMs)||0;const bar=$('#homeSeekbar');if(bar&&document.activeElement!==bar)bar.value=dur?Math.min(100,Math.round(pos*100/dur)):0;const tm=$('#homePtime');if(tm)tm.textContent=mmss(pos)+' / '+mmss(dur);const sp=$('#homeSpeed');if(sp)sp.textContent=(Number(S.speed)||1)+'×';const relayMask=Number(S.relayMask)||0;$$('#quickRelays button[data-quick-relay]').forEach(b=>{const active=(relayMask&(1<<Number(b.dataset.quickRelay)))!==0;b.classList.toggle('on',active);b.setAttribute('aria-pressed',active?'true':'false')})}if($('#seekbar')&&ok){const dur=Number(S.durationMs)||0,pos=Number(S.positionMs)||0;if(document.activeElement!==$('#seekbar'))$('#seekbar').value=dur?Math.min(100,Math.round(pos*100/dur)):0;$('#ptime').textContent=mmss(pos)+' / '+mmss(dur)}if($('#eqLock'))$('#eqLock').checked=window.eqLocked!==false;if($('#eqbass')&&ok){if(document.activeElement!==$('#eqbass'))$('#eqbass').value=S.bass||0;if(document.activeElement!==$('#eqmid'))$('#eqmid').value=S.mid||0;if(document.activeElement!==$('#eqtreble'))$('#eqtreble').value=S.treble||0;$('#eqbv').textContent=($('#eqbass').value>0?'+':'')+$('#eqbass').value+' dB';$('#eqmv').textContent=($('#eqmid').value>0?'+':'')+$('#eqmid').value+' dB';$('#eqtv').textContent=($('#eqtreble').value>0?'+':'')+$('#eqtreble').value+' dB'}$('#trk').textContent=ok?(S.track||'هیچ ترکی پخش نمی‌شود'):'—';$('#st').textContent=ok?(S.playing?'در حال پخش':S.paused?'در مکث':'متوقف'):'وضعیت نامشخص';if($('#ptrk'))$('#ptrk').textContent=ok?(S.track||'موسیقی انتخاب نشده'):'—';const playingNow=!!(ok&&S.playing&&!S.paused);const iconPath=playingNow?'M6 4h4v16H6z M14 4h4v16h-4z':'M7 4 20 12 7 20z';const ti=$('#transportIcon');if(ti)ti.innerHTML='<path d="'+iconPath+'"/>';const ti2=$('.transportIcon2');if(ti2)ti2.innerHTML='<path d="'+iconPath+'"/>';if(ok&&S.track){const key=S.trackPath||S.track;if(window.coverKey!==key){window.coverKey=key;['coverArt','playerCoverArt'].forEach(id=>{const im=$('#'+id);if(im){im.onload=()=>{im.hidden=false;im.parentElement.classList.remove('no-cover')};im.onerror=()=>{im.hidden=true;im.parentElement.classList.add('no-cover')};im.hidden=false;im.parentElement.classList.remove('no-cover');im.src='/cover?v='+Date.now()}})}}else{window.coverKey='';['coverArt','playerCoverArt'].forEach(id=>{const im=$('#'+id);if(im){im.hidden=true;im.parentElement.classList.add('no-cover')}})}if($('#pst'))$('#pst').textContent=ok?(S.playing?'در حال پخش':S.paused?'در مکث':'متوقف'):'وضعیت نامشخص';if($('#pvol')&&ok&&document.activeElement!==$('#pvol'))$('#pvol').value=S.volume;if($('#pvv'))$('#pvv').textContent=ok?fa(S.volume)+'٪':'—';$$('#modes button').forEach((b,i)=>b.classList.toggle('on',ok&&S.mode===i));if(ok&&document.activeElement!==$('#vol'))$('#vol').value=S.volume;$('#vv').textContent=ok?fa(S.volume)+'٪':'—';if($('#pvol'))setVolTint($('#pvol'));if($('#vol'))setVolTint($('#vol'));$$('.ctl button,#modes button,#vol').forEach(b=>b.disabled=!ok);applySectionLocks();const dl=$('#sys');dl.replaceChildren();const row=(k,v)=>dl.append(h('dt',{},k),h('dd',{},v));row('اتصال',$('#conn').textContent);if(ok){row('پوشه فعال',S.folder||'/');row('تعداد فایل‌های صوتی',fa(S.count||0));row('کارت حافظه',S.sdTotal!=null?`${fa(S.sdUsed)} از ${fa(S.sdTotal)} مگابایت`:'اطلاعات ظرفیت موجود نیست');if(S.upload)row('بارگذاری','در حال انجام')}row('ساعت و تاریخ',tmText())}
 async function act(path){try{const r=await req(path);if(!r.ok)throw Error('request');await status();if(/^\/(play|next|prev|playfile)/.test(path)&&S&&!S.playing&&!S.paused)toast('پخش آغاز نشد؛ فایل یا فهرست پخش را بررسی کنید',true)}catch(e){toast('درخواست ناموفق بود؛ ارتباط ESP32 را بررسی کنید',true)}}
 $$('.ctl button').forEach(b=>b.addEventListener('click',()=>act(b.dataset.a)));
-if($('#pvol')){$('#pvol').addEventListener('change',async e=>{const v=Math.min(120,Math.max(0,+e.target.value));await act('/volume?v='+v)})}
+if($('#pvol')){$('#pvol').addEventListener('change',async e=>{await setWebVolume(e.target.value)})}
 $$('#modes button').forEach(b=>b.addEventListener('click',()=>act('/mode?m='+b.dataset.m)));
 $('#vol').addEventListener('input',e=>{$('#vv').textContent=fa(e.target.value)+'٪';setVolTint(e.target)});if($('#pvol'))$('#pvol').addEventListener('input',e=>setVolTint(e.target));
-$('#vol').addEventListener('change',async e=>{const v=Math.min(120,Math.max(0,+e.target.value));await act('/volume?v='+v);if(S&&S.volume!==v)toast('مقدار اعمال‌شده: '+fa(S.volume)+'٪',true)});
+$('#vol').addEventListener('change',async e=>{const v=Math.min(120,Math.max(0,+e.target.value));await setWebVolume(v);if(S&&S.volume!==v)toast('مقدار اعمال‌شده: '+fa(S.volume)+'٪',true)});
 function fmt(b){return b==null?'':b<1024?fa(b)+' B':b<1048576?fa(Math.round(b/1024))+' KB':fa((b/1048576).toFixed(1))+' MB'}
 function full(n){return (F==='/'?'':F)+'/'+n}
 async function fileOp(url){try{const r=await req(url);if(!r.ok)throw Error(await r.text());await loadFiles(F);toast('عملیات فایل انجام شد')}catch(e){toast('عملیات انجام نشد: '+(e.message||'خطا'),true)}}function GenDownload(path){location.href='/download?path='+encodeURIComponent(path)}
@@ -1761,6 +1772,21 @@ $('#saveJoySensitivity').addEventListener('click',async()=>{
 
 let seekTimer=null;const seekRequest=async p=>{try{const r=await req('/seek?p='+p);if(!r.ok)throw Error();toast('درخواست جابه‌جایی ارسال شد')}catch(_){toast('جابه‌جایی ناموفق بود؛ فایل ممکن است VBR باشد',true)}};$('#seekbar').addEventListener('change',e=>seekRequest(+e.target.value));$('#homeSeekbar').addEventListener('change',e=>seekRequest(+e.target.value));const SPEED_STEPS=[0.5,1,1.5,2];$('#homeSpeed').addEventListener('click',async()=>{const current=Number(S&&S.speed)||1;const next=SPEED_STEPS[(SPEED_STEPS.indexOf(current)+1+SPEED_STEPS.length)%SPEED_STEPS.length];try{const r=await req('/speed?x='+next);if(!r.ok)throw Error();if(S)S.speed=next;$('#homeSpeed').textContent=next+'×';toast('سرعت پخش: '+next+' برابر')}catch(_){toast('تغییر سرعت پخش انجام نشد',true)}});$('#quickRelays').addEventListener('click',async e=>{const b=e.target.closest('button[data-quick-relay]');if(!b||!S)return;const bit=1<<Number(b.dataset.quickRelay),mask=(Number(S.relayMask)||0)^bit,override=(Number(S.manualRelayOverrideMask)||0)|bit;b.disabled=true;try{const r=await req('/relay/manual?mask='+mask+'&override='+override);if(!r.ok)throw Error();S.manualRelayMask=mask;S.manualRelayOverrideMask=override;S.relayMask=mask;renderQuickRelays()}catch(_){toast('تغییر وضعیت رله ناموفق بود',true)}finally{b.disabled=false}});let eqSendTimer=null;async function sendEQ(){try{const r=await req('/eq?bass='+$('#eqbass').value+'&mid='+$('#eqmid').value+'&treble='+$('#eqtreble').value);if(!r.ok)throw Error()}catch(_){toast('اعمال زنده اکولایزر ناموفق بود',true)}}['eqbass','eqmid','eqtreble'].forEach(id=>$('#'+id).addEventListener('input',()=>{$('#eqbv').textContent=(+$('#eqbass').value>0?'+':'')+$('#eqbass').value+' dB';$('#eqmv').textContent=(+$('#eqmid').value>0?'+':'')+$('#eqmid').value+' dB';$('#eqtv').textContent=(+$('#eqtreble').value>0?'+':'')+$('#eqtreble').value+' dB';clearTimeout(eqSendTimer);eqSendTimer=setTimeout(sendEQ,180)}));$('#eqreset').addEventListener('click',async()=>{['eqbass','eqmid','eqtreble'].forEach(id=>$('#'+id).value=0);$('#eqbv').textContent=$('#eqmv').textContent=$('#eqtv').textContent='0 dB';await sendEQ()});$('#eqLock').addEventListener('change',e=>{window.eqLocked=e.target.checked;applySectionLocks()});
 $('#reset').addEventListener('click',async()=>{if(!confirm('بلندی صدا روی ۲۵٪ و حالت پخش روی «یک‌بار» تنظیم شود؟'))return;await act('/volume?v=25');await act('/mode?m=once')});
+$('#factoryReset').addEventListener('click',async()=>{
+ if(!confirm('مرحله اول تأیید: تنظیمات دستگاه به حالت کارخانه برگردند؟ برای اجرای نهایی باید روی نمایشگر فیزیکی YES را انتخاب کنید.'))return;
+ try{
+   const before=await (await req('/api/factory-reset/status')).json();
+   const r=await req('/api/factory-reset/request',{method:'POST'});if(!r.ok)throw Error('request');
+   toast('درخواست ثبت شد؛ اکنون روی نمایشگر خود دستگاه YES یا NO را انتخاب کنید');
+   const started=Date.now();
+   while(Date.now()-started<65000){await new Promise(resolve=>setTimeout(resolve,700));const sr=await req('/api/factory-reset/status');if(!sr.ok)throw Error('status');const st=await sr.json();if(!st.pending){
+     if(Number(st.generation)>Number(before.generation)){Object.keys(localStorage).filter(k=>k.startsWith('padhanis_')).forEach(k=>localStorage.removeItem(k));['home','player','alarms','files','today','settings','relays'].forEach(id=>{document.documentElement.style.removeProperty('--th-'+id+'-text');document.documentElement.style.removeProperty('--th-'+id+'-bar')});toast('بازنشانی کارخانه‌ای با موفقیت انجام شد');await loadTheme();await loadDeviceColors();await loadDisplaySettings();await loadJoyMap();await loadJoySensitivity();await loadRelayNames();applySectionLocks();}
+     else toast('بازنشانی لغو شد یا تأیید فیزیکی انجام نشد',true);
+     return;
+   }}
+   toast('زمان تأیید فیزیکی به پایان رسید',true);
+ }catch(_){toast('ثبت یا پیگیری بازنشانی کارخانه‌ای ناموفق بود',true)}
+});
 function applySectionLocks(){[['seekEnable',['homeSeekbar','seekbar']],['volumeEnable',['vol','pvol']],['relayEnable',['quickRelays']],['eqLock',['eqbass','eqmid','eqtreble','eqreset']]].forEach(([id,ids])=>{const c=$('#'+id);ids.forEach(x=>{const e=$('#'+x);if(e){e.disabled=!!(c&&!c.checked);if(x==='quickRelays')e.classList.toggle('section-disabled',!!(c&&!c.checked));}})});}
 ['seekEnable','volumeEnable','relayEnable','eqLock'].forEach(id=>{const el=$('#'+id);if(el){const saved=localStorage.getItem('padhanis_'+id);if(saved!==null)el.checked=saved==='1';el.addEventListener('change',()=>{localStorage.setItem('padhanis_'+id,el.checked?'1':'0');applySectionLocks();});}});
 function route(){page=(location.hash||'#home').slice(1);if(!$('#'+page))page='home';$$('.pg').forEach(s=>s.classList.toggle('on',s.id===page));$$('#tabs a').forEach(a=>{const on=a.getAttribute('href')==='#'+page;a.classList.toggle('on',on);if(on)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});const names={home:'داشبورد',player:'پخش موسیقی',alarms:'زنگ‌ها و برنامه‌ها',files:'مدیریت کارت حافظه',today:'برنامه امروز',settings:'تنظیمات'};$('#pagetitle').textContent=names[page]||names.home;if(page==='home'){loadRelayNames()}else if(page==='alarms'){loadAlarms();loadAlarmFiles();loadTime();loadRelayNames()}else if(page==='player'){loadFiles()}else if(page==='files')loadFiles();else if(page==='today')renderToday();else if(page==='settings'){renderSettings();loadRelayNames();loadJoyMap();loadDisplaySettings();loadJoySensitivity();loadTheme();loadDeviceColors()}}
@@ -2004,6 +2030,13 @@ bool requestVolume(float gain)
   return false;
 }
 
+static bool requestPhysicalVolume(float gain){
+  gain=constrain(gain,0.0f,1.2f);
+  if(gain>1.0f&&!highVolumeConfirmed){startPhysicalConfirmation(1,gain);return false;}
+  if(gain<=1.0f)highVolumeConfirmed=false;
+  return requestVolume(gain);
+}
+
 void handleVolume()
 {
   Serial.println("[WEB] VOLUME REQUEST");
@@ -2017,6 +2050,10 @@ void handleVolume()
   int value = webServer.arg("v").toInt();
 
   value = constrain(value, 0, 120);
+  if(value>100 && (!webServer.hasArg("confirm") || webServer.arg("confirm")!="1")){
+    webServer.send(409,"application/json","{\"ok\":false,\"confirm\":true,\"value\":"+String(value)+"}");
+    return;
+  }
 
   if(!requestVolume(value / 100.0f)){ webServer.send(503,"application/json","{\"ok\":false,\"reason\":\"audio-queue-full\"}"); return; }
 
@@ -3056,6 +3093,17 @@ void handleSeekLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleS
 static String colorHex(uint32_t c){char b[8];snprintf(b,sizeof(b),"#%06lX",(unsigned long)(c&0xFFFFFF));return String(b);}
 static bool parseColorArg(const String& s,uint32_t& out){if(s.length()!=7||s[0]!='#')return false;String digits=s.substring(1);char* end=nullptr;unsigned long v=strtoul(digits.c_str(),&end,16);if(!end||*end!='\0'||v>0xFFFFFF)return false;out=(uint32_t)v;return true;}
 static void loadWebTheme(){if(!webThemePrefs.begin("padh-miui",true))return;for(int i=0;i<7;i++){String tk=String(WEB_SECTION_IDS[i])+"T",bk=String(WEB_SECTION_IDS[i])+"B";webSectionTextColor[i]=webThemePrefs.getUInt(tk.c_str(),webSectionTextColor[i]);webSectionBarColor[i]=webThemePrefs.getUInt(bk.c_str(),webSectionBarColor[i]);}webThemePrefs.end();}
+static void handleFactoryResetRequest(){
+  if(factoryResetPending || physicalConfirmKind){webServer.send(409,"application/json","{\"ok\":false,\"reason\":\"confirmation_pending\"}");return;}
+  factoryResetPending=true;
+  startPhysicalConfirmation(2,0.0f);
+  webServer.sendHeader("Cache-Control","no-store");
+  webServer.send(202,"application/json","{\"ok\":true,\"pendingPhysicalConfirmation\":true}");
+}
+static void handleFactoryResetStatus(){
+  String j="{\"pending\":"+String(factoryResetPending?"true":"false")+",\"generation\":"+String(factoryResetGeneration)+"}";
+  webServer.sendHeader("Cache-Control","no-store");webServer.send(200,"application/json",j);
+}
 static void applyDeviceTftColors(){deviceHeader565=padhanisSwap565(tft.color565((deviceHeaderRgb>>16)&0xFF,(deviceHeaderRgb>>8)&0xFF,deviceHeaderRgb&0xFF));deviceBrandText565=padhanisSwap565(tft.color565((deviceBrandTextRgb>>16)&0xFF,(deviceBrandTextRgb>>8)&0xFF,deviceBrandTextRgb&0xFF));}
 static void loadDeviceTftColors(){if(deviceThemePrefs.begin("tft-colors",true)){deviceHeaderRgb=deviceThemePrefs.getUInt("header",deviceHeaderRgb);deviceBrandTextRgb=deviceThemePrefs.getUInt("brand",deviceBrandTextRgb);deviceThemePrefs.end();}applyDeviceTftColors();}
 static void handleApiDeviceTheme(){
@@ -3096,6 +3144,36 @@ static void handleDisplaySettings(){
   applyTftBrightness();wakeTftDisplay();musicUiRedrawPending=true;sendDisplaySettingsJson();
 }
 
+static bool performFactoryReset(){
+  bool sdLocked=false;
+  if(sdReady&&sdMutex){if(xSemaphoreTake(sdMutex,pdMS_TO_TICKS(2500))!=pdTRUE)return false;sdLocked=true;}
+  if(sdReady){const char* files[]={"/eq.cfg","/relay_names.cfg","/relay_names.tmp","/relay_names.bak"};for(const char* f:files)if(SD.exists(f))SD.remove(f);}
+  if(sdLocked)xSemaphoreGive(sdMutex);
+
+  Preferences resetPrefs;
+  const char* spaces[]={"padhanis","padh-miui","tft-colors","joysens"};
+  for(const char* ns:spaces){if(resetPrefs.begin(ns,false)){resetPrefs.clear();resetPrefs.end();}}
+
+  displayAlwaysOn=false;displayTimeoutMinutes=5;displayBrightness=180;backGestureClicks=3;physicalBackDirection=0;
+  const uint32_t defaultText[7]={0x5D4D2E,0x5D4D2E,0x5D4D2E,0x5D4D2E,0x5D4D2E,0x5D4D2E,0x5D4D2E};
+  const uint32_t defaultBars[7]={0xEEE9DC,0xEEE9DC,0xEEE9DC,0xEEE9DC,0xEEE9DC,0xEEE9DC,0xEEE9DC};
+  memcpy(webSectionTextColor,defaultText,sizeof(defaultText));memcpy(webSectionBarColor,defaultBars,sizeof(defaultBars));
+  deviceHeaderRgb=0x008B8B;deviceBrandTextRgb=0xFFFFFF;applyDeviceTftColors();
+  joyActionMap[0]=3;joyActionMap[1]=2;joyActionMap[2]=0;joyActionMap[3]=1;joyActionMap[4]=4;
+  setDefaultJoyThresholds();for(int i=0;i<4;i++)joyDirectionEnabled[i]=true;
+  joyDebounceMs=75;joyNeutralStableMs=100;joyRepeatMs=110;joyThresholdsLoaded=true;
+  eqBass=eqMid=eqTreble=requestedBass=requestedMid=requestedTreble=0.0f;eqEnabled=true;eqChangePending=true;
+  relayNames[0]="رله ۱";relayNames[1]="رله ۲";relayNames[2]="رله ۳";relayNames[3]="رله ۴";relayNames[4]="رله ۵";relayNames[5]="رله ۶";relayNames[6]="رله ۷";relayNames[7]="رله ۸";
+  manualRelayMask=0;manualRelayOverrideMask=0;relayEffectiveMask=0;RelayWire.beginTransmission(RELAY_PCF_ADDRESS);RelayWire.write((uint8_t)0xFF);RelayWire.endTransmission();lastRelayOutput=0xFF;relayOutputKnown=true;
+  playMode=MODE_ONCE;highVolumeConfirmed=false;requestVolume(0.25f);
+  applyTftBrightness();
+  factoryResetPending=false;factoryResetGeneration++;
+  physicalConfirmKind=0;physicalMenuPage=MENU_CLOSED;physicalMenuFrameReady=false;
+  tftMusicFrameReady=false;tftRelayFrameReady=false;musicUiRedrawPending=true;
+  Serial.println("[RESET] Factory defaults restored; audio files and alarm schedules retained");
+  return true;
+}
+
 void setupWebServer()
 {
   // Fast routes stay completely outside the SD mutex.
@@ -3124,6 +3202,8 @@ void setupWebServer()
   webServer.on("/api/device-theme", HTTP_POST, handleApiDeviceTheme);
   webServer.on("/api/display", HTTP_GET, handleDisplaySettings);
   webServer.on("/api/display", HTTP_POST, handleDisplaySettings);
+  webServer.on("/api/factory-reset/request", HTTP_POST, handleFactoryResetRequest);
+  webServer.on("/api/factory-reset/status", HTTP_GET, handleFactoryResetStatus);
   webServer.on("/api/time", HTTP_GET, handleApiTime);
   webServer.on("/api/alarms", HTTP_GET, handleApiAlarms);
   webServer.on("/api/relay-names", HTTP_GET, handleApiRelayNames);
@@ -3309,7 +3389,7 @@ uint32_t lastRtcRefresh = 0;
 bool musicUiRedrawPending = true;
 bool musicUiHomePending = false;
 bool relayTftPage=false;
-enum PhysicalMenuPage : uint8_t { MENU_CLOSED, MENU_HOME, MENU_DISPLAY, MENU_ALARMS, MENU_CONNECTION, MENU_PROGRAMS };
+enum PhysicalMenuPage : uint8_t { MENU_CLOSED, MENU_HOME, MENU_DISPLAY, MENU_ALARMS, MENU_CONNECTION, MENU_PROGRAMS, MENU_CONFIRM };
 static PhysicalMenuPage physicalMenuPage = MENU_CLOSED;
 static int physicalMenuSelection = 0;
 static int physicalAlarmOffset = 0;
@@ -3401,10 +3481,12 @@ void drawMusicTftScreen(bool force=false){
   tftCachedProgress=progressPx;
   uint32_t sec=pos/1000,durSec=dur/1000;if(sec!=tftCachedSecond||durSec!=tftCachedDurationSecond){tft.fillRect(x+7,164,52,13,TFT_BLACK);tft.fillRect(x+w-52,164,48,13,TFT_BLACK);tft.setTextSize(1);tft.setTextColor(TFT_LIGHTGREY,TFT_BLACK);tft.setCursor(x+8,166);tft.print(tftFormatTime(pos));tft.setCursor(x+w-48,166);tft.print(tftFormatTime(dur));tftCachedSecond=sec;tftCachedDurationSecond=durSec;}
   int maxVolW=w-74;int volumePx=constrain((int)round(volumeGain/1.2f*maxVolW),0,maxVolW);
-  if(tftCachedVolumePixels<0){if(volumePx>0)tft.fillRect(x+61,185,volumePx,7,TFT_GREEN);tftCachedVolumePixels=volumePx;}
-  else if(volumePx>tftCachedVolumePixels)tft.fillRect(x+61+tftCachedVolumePixels,185,volumePx-tftCachedVolumePixels,7,TFT_GREEN);
-  else if(volumePx<tftCachedVolumePixels)tft.fillRect(x+61+volumePx,185,tftCachedVolumePixels-volumePx,7,TFT_BLACK);
-  tftCachedVolumePixels=volumePx;
+  if(volumePx!=tftCachedVolumePixels){
+    const uint16_t volumeColor=volumeGain>1.0f?padhanisSwap565(tft.color565(235,65,65)):(volumeGain>=0.60f?padhanisSwap565(tft.color565(245,155,35)):TFT_GREEN);
+    tft.fillRect(x+61,185,maxVolW,7,TFT_BLACK);
+    if(volumePx>0)tft.fillRect(x+61,185,volumePx,7,volumeColor);
+    tftCachedVolumePixels=volumePx;
+  }
 }
 
 static void drawRelayCell(uint8_t i,uint8_t active){
@@ -3421,7 +3503,7 @@ static void drawRelayCell(uint8_t i,uint8_t active){
 void drawRelayTftScreen(bool force=false){
   uint32_t now=millis();if(!force&&tftRelayFrameReady&&now-musicUiLastDraw<50)return;musicUiLastDraw=now;
   uint8_t active=(uint8_t)relayEffectiveMask;
-  if(force||!tftRelayFrameReady){tft.fillScreen(TFT_BLACK);int headerX=max(0,TFT_UI_X-25),headerW=min((int)tft.width()-headerX,TFT_UI_W+25);tft.fillRect(headerX,0,headerW,28,deviceHeader565);tft.setTextColor(deviceBrandText565,deviceHeader565);tft.setTextSize(2);{const char* h="RELAYS";int tw=tft.textWidth(h);int titleX=TFT_UI_X+(TFT_UI_W-tw)/2;tft.setCursor(titleX,6);tft.print(h);}tft.setTextSize(1);tft.setTextColor(TFT_CYAN,TFT_BLACK);tft.setCursor(TFT_UI_X+5,TFT_UI_H-12);tft.print("ARROWS: SELECT  CLICK: TOGGLE");tftRelayFrameReady=true;tftCachedRelaySelection=-1;for(int i=0;i<8;i++){tftCachedRelayState[i]=-1;tftCachedRelayNames[i]="";}}
+  if(force||!tftRelayFrameReady){tft.fillScreen(TFT_BLACK);int headerX=max(0,TFT_UI_X-55),headerW=min((int)tft.width()-headerX,TFT_UI_W+85);tft.fillRect(headerX,0,headerW,28,deviceHeader565);tft.setTextColor(deviceBrandText565,deviceHeader565);tft.setTextSize(2);{const char* h="RELAYS";int tw=tft.textWidth(h);int titleX=headerX+(headerW-tw)/2;tft.setCursor(titleX,6);tft.print(h);}tft.setTextSize(1);tft.setTextColor(TFT_CYAN,TFT_BLACK);tft.setCursor(TFT_UI_X+5,TFT_UI_H-12);tft.print("ARROWS: SELECT  CLICK: TOGGLE");tftRelayFrameReady=true;tftCachedRelaySelection=-1;for(int i=0;i<8;i++){tftCachedRelayState[i]=-1;tftCachedRelayNames[i]="";}}
   for(uint8_t i=0;i<8;i++){bool state=(active&(1U<<i))!=0;bool oldSelected=(tftCachedRelaySelection==(int)i),newSelected=(relayTftSelection==(int)i);if(tftCachedRelayState[i]!=(state?1:0)||tftCachedRelayNames[i]!=relayNames[i]||oldSelected!=newSelected)drawRelayCell(i,active);}
   tftCachedRelaySelection=relayTftSelection;
 }
@@ -3489,7 +3571,7 @@ static void drawPhysicalMenu(bool force=false) {
   static int lastPage=-1,lastSelection=-1,lastOffset=-1;
   bool pageChanged=force||!physicalMenuFrameReady||lastPage!=(int)physicalMenuPage;
   if(pageChanged) {
-    drawPhysicalHeader(physicalMenuPage==MENU_HOME?"PADHANIS MENU":
+    drawPhysicalHeader(physicalMenuPage==MENU_CONFIRM?"CONFIRM ACTION":physicalMenuPage==MENU_HOME?"PADHANIS MENU":
       physicalMenuPage==MENU_DISPLAY?"DISPLAY SETTINGS":
       physicalMenuPage==MENU_ALARMS?"ALARMS":physicalMenuPage==MENU_PROGRAMS?"PROGRAMS":"CONNECTION");
     tft.setTextSize(1);
@@ -3505,6 +3587,18 @@ static void drawPhysicalMenu(bool force=false) {
     } else if(physicalMenuPage==MENU_PROGRAMS) {
       if(playlistCount<=0){tft.setTextColor(TFT_LIGHTGREY,TFT_BLACK);tft.setCursor(TFT_UI_X+10,55);tft.print("No tracks available");}
       for(int i=0;i<5;i++)drawPhysicalMenuRow(i);
+    } else if(physicalMenuPage==MENU_CONFIRM) {
+      tft.setTextColor(TFT_WHITE,TFT_BLACK);tft.setTextSize(1);
+      if(physicalConfirmKind==2){tft.setCursor(TFT_UI_X+8,58);tft.print("Factory reset requested");tft.setCursor(TFT_UI_X+8,78);tft.print("All saved settings return to defaults.");tft.setCursor(TFT_UI_X+8,98);tft.print("Music files will be kept.");}
+      else {tft.setCursor(TFT_UI_X+8,58);tft.print("Volume above 100% can damage");tft.setCursor(TFT_UI_X+8,76);tft.print("the speaker. Continue carefully.");}
+      const int by=145,bw=92,bh=34,gap=12,left=TFT_UI_X+(TFT_UI_W-(bw*2+gap))/2;
+      uint16_t yesBg=physicalMenuSelection==0?TFT_DARKGREEN:TFT_DARKGREY;
+      uint16_t noBg=physicalMenuSelection==1?TFT_DARKCYAN:TFT_DARKGREY;
+      tft.fillRoundRect(left,by,bw,bh,5,yesBg);tft.drawRoundRect(left,by,bw,bh,5,physicalMenuSelection==0?TFT_YELLOW:TFT_LIGHTGREY);
+      tft.fillRoundRect(left+bw+gap,by,bw,bh,5,noBg);tft.drawRoundRect(left+bw+gap,by,bw,bh,5,physicalMenuSelection==1?TFT_YELLOW:TFT_LIGHTGREY);
+      tft.setTextColor(TFT_WHITE,yesBg);tft.setCursor(left+34,by+13);tft.print("YES");
+      tft.setTextColor(TFT_WHITE,noBg);tft.setCursor(left+bw+gap+34,by+13);tft.print("NO");
+      tft.setTextColor(TFT_LIGHTGREY,TFT_BLACK);tft.setCursor(TFT_UI_X+8,TFT_UI_H-25);tft.print("ARROWS: SELECT   CLICK: CONFIRM");
     } else {
       tft.setTextColor(TFT_WHITE,TFT_BLACK);tft.setCursor(TFT_UI_X+8,48);tft.print("Wi-Fi: ");tft.println(AP_SSID);
       tft.setCursor(TFT_UI_X+8,70);tft.print("Password: ");tft.println(AP_PASS);
@@ -3534,9 +3628,12 @@ static void drawPhysicalMenu(bool force=false) {
   lastPage=(int)physicalMenuPage;lastSelection=physicalMenuSelection;lastOffset=physicalAlarmOffset;
 }
 static void enterPhysicalMenu(){physicalMenuPage=MENU_HOME;physicalMenuSelection=0;physicalMenuFrameReady=false;tftMusicFrameReady=false;tftRelayFrameReady=false;musicUiRedrawPending=true;}
-static void leavePhysicalMenu(){physicalMenuPage=MENU_CLOSED;physicalMenuFrameReady=false;musicUiRedrawPending=true;tftMusicFrameReady=false;tftRelayFrameReady=false;}
+static void leavePhysicalMenu(){if(physicalConfirmKind){if(physicalConfirmKind==2)factoryResetPending=false;physicalConfirmKind=0;}physicalMenuPage=MENU_CLOSED;physicalMenuFrameReady=false;musicUiRedrawPending=true;tftMusicFrameReady=false;tftRelayFrameReady=false;}
+static void startPhysicalConfirmation(uint8_t kind,float gain){physicalConfirmKind=kind;physicalConfirmVolume=gain;physicalConfirmStartedMs=millis();physicalMenuPage=MENU_CONFIRM;physicalMenuSelection=1;physicalMenuFrameReady=false;tftMusicFrameReady=false;tftRelayFrameReady=false;musicUiRedrawPending=true;}
+static void cancelPhysicalConfirmation(){if(physicalConfirmKind==2)factoryResetPending=false;physicalConfirmKind=0;physicalMenuPage=MENU_CLOSED;physicalMenuFrameReady=false;tftMusicFrameReady=false;tftRelayFrameReady=false;musicUiRedrawPending=true;}
 static void physicalMenuMove(int dir){
-  if(physicalMenuPage==MENU_HOME){physicalMenuSelection=(physicalMenuSelection+(dir==2?4:1))%5;}
+  if(physicalMenuPage==MENU_CONFIRM){physicalMenuSelection=physicalMenuSelection?0:1;physicalMenuFrameReady=false;}
+  else if(physicalMenuPage==MENU_HOME){physicalMenuSelection=(physicalMenuSelection+(dir==2?4:1))%5;}
   else if(physicalMenuPage==MENU_DISPLAY){physicalMenuSelection=(physicalMenuSelection+(dir==2?3:1))%4;}
   else if(physicalMenuPage==MENU_PROGRAMS){if(playlistCount>0){if(dir==2){if(physicalMenuSelection>0)physicalMenuSelection--;}else if(physicalMenuSelection+1<playlistCount)physicalMenuSelection++;}}
   else if(physicalMenuPage==MENU_ALARMS){
@@ -3554,7 +3651,15 @@ static void physicalMenuChange(int dir){
   }
 }
 static void physicalMenuSelect(){
-  if(physicalMenuPage==MENU_HOME){
+  if(physicalMenuPage==MENU_CONFIRM){
+    const uint8_t kind=physicalConfirmKind;const float target=physicalConfirmVolume;const bool yes=(physicalMenuSelection==0);
+    physicalConfirmKind=0;
+    if(yes){
+      if(kind==1){highVolumeConfirmed=true;requestPhysicalVolume(target);}
+      else if(kind==2){if(!performFactoryReset())Serial.println("[RESET] Factory reset failed; SD may be busy");}
+    }else if(kind==2)factoryResetPending=false;
+    physicalMenuPage=MENU_CLOSED;physicalMenuFrameReady=false;tftMusicFrameReady=false;tftRelayFrameReady=false;musicUiRedrawPending=true;
+  } else if(physicalMenuPage==MENU_HOME){
     if(physicalMenuSelection==0){physicalMenuPage=MENU_DISPLAY;physicalMenuSelection=0;}
     else if(physicalMenuSelection==1){physicalMenuPage=MENU_ALARMS;physicalMenuSelection=0;physicalAlarmOffset=0;}
     else if(physicalMenuSelection==2)physicalMenuPage=MENU_CONNECTION;
@@ -3582,6 +3687,7 @@ static void physicalMenuSelect(){
 
 void serviceTftUi(){
   serviceTftPower();
+  if(physicalConfirmKind && millis()-physicalConfirmStartedMs>60000UL){cancelPhysicalConfirmation();Serial.println("[CONFIRM] Physical confirmation timed out");}
   if(tftIsSleeping)return;
   if(physicalMenuPage!=MENU_CLOSED){if(musicUiRedrawPending){drawPhysicalMenu();musicUiRedrawPending=false;}return;}
   if(relayTftPage){if(!tftRelayFrameReady||musicUiRedrawPending)drawRelayTftScreen(!tftRelayFrameReady);else drawRelayTftScreen(false);}
@@ -3607,7 +3713,7 @@ void selectJoystickAction(uint8_t action){
   AudioCommand c={};
   switch(action){
     case 0:case 1:{int base=currentIndex<0?0:currentIndex;int next=base;if(playlistCount>0){if(action==0)next=(base-1+playlistCount)%playlistCount;else next=(base+1)%playlistCount;c.type=AC_SELECT_INDEX;c.value=next;}else return;break;}
-    case 2:case 3:{portENTER_CRITICAL(&volumeTargetMux);joystickVolumeTarget=constrain(joystickVolumeTarget+(action==3?0.01f:-0.01f),0.0f,1.2f);c.type=AC_SET_VOLUME;c.gain=joystickVolumeTarget;portEXIT_CRITICAL(&volumeTargetMux);break;}
+    case 2:case 3:{float target;portENTER_CRITICAL(&volumeTargetMux);target=constrain(joystickVolumeTarget+(action==3?0.01f:-0.01f),0.0f,1.2f);portEXIT_CRITICAL(&volumeTargetMux);requestPhysicalVolume(target);return;}
     case 4:c.type=AC_TOGGLE;break;case 5:c.type=AC_STOP;break;case 6:return;case 7:if(relayTftPage){relayTftPage=false;tftRelayFrameReady=false;tftMusicFrameReady=false;musicUiRedrawPending=true;}return;default:return;
   }
   if(!queueAudioCommand(c))Serial.println("[JOY] Audio command queue full");
@@ -3707,11 +3813,10 @@ void processJoystick(){
         if(!joyVolumeHoldSinceMs){joyVolumeHoldSinceMs=now;joyVolumeRepeatMs=0;}
         if(now-joyVolumeHoldSinceMs>=JOY_VOLUME_HOLD_DELAY_MS&&
            (!joyVolumeRepeatMs||now-joyVolumeRepeatMs>=repeatMs)){
-          portENTER_CRITICAL(&volumeTargetMux);
-          joystickVolumeTarget=constrain(joystickVolumeTarget+(action==3?JOY_VOLUME_STEP:-JOY_VOLUME_STEP),0.0f,1.2f);
-          const float target=joystickVolumeTarget;
+          float target;portENTER_CRITICAL(&volumeTargetMux);
+          target=constrain(joystickVolumeTarget+(action==3?JOY_VOLUME_STEP:-JOY_VOLUME_STEP),0.0f,1.2f);
           portEXIT_CRITICAL(&volumeTargetMux);
-          AudioCommand c={};c.type=AC_SET_VOLUME;c.gain=target;queueAudioCommand(c);
+          requestPhysicalVolume(target);
           joyVolumeRepeatMs=now;
         }
       }
