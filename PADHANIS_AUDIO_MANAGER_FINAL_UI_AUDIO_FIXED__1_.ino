@@ -3123,6 +3123,22 @@ void loadJoystickConfig(){
   joystickPrefs.end();
   if(n!=sizeof(stored))return;
   for(int i=0;i<5;i++)if(stored[i]>7)return;
+
+  // Migrate only the firmware's former factory mapping. Any user-customized
+  // mapping is preserved exactly as saved in NVS.
+  const bool oldFactoryMap=stored[0]==0&&stored[1]==1&&stored[2]==2&&stored[3]==3&&stored[4]==4;
+  if(oldFactoryMap){
+    joyActionMap[0]=3; // up: volume up
+    joyActionMap[1]=2; // down: volume down
+    joyActionMap[2]=0; // left: previous track
+    joyActionMap[3]=1; // right: next track
+    joyActionMap[4]=4; // press: play/pause
+    if(joystickPrefs.begin("padhanis",false)){
+      joystickPrefs.putBytes("joymap",joyActionMap,sizeof(joyActionMap));
+      joystickPrefs.end();
+    }
+    return;
+  }
   for(int i=0;i<5;i++)joyActionMap[i]=stored[i];
 }
 bool saveJoystickConfig(){
