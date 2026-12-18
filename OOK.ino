@@ -310,7 +310,7 @@ void loadSec(){
     removeMac(adminMacs[i],blackMacs,blackCount);
   }
 }
-String secClientMac(){wifi_sta_list_t st={};wifi_sta_mac_ip_list_t ips={};if(esp_wifi_ap_get_sta_list(&st)!=ESP_OK||esp_wifi_ap_get_sta_list_with_ip(&st,&ips)!=ESP_OK)return "";String rip=webServer.client().remoteIP().toString();for(int i=0;i<st.num&&i<ips.num;i++)if(IPAddress(ips.sta[i].ip.addr).toString()==rip)return macText(st.sta[i].mac);return "";}
+String secClientMac(){wifi_sta_list_t st={};wifi_sta_mac_ip_list_t ips={};if(esp_wifi_ap_get_sta_list(&st)!=ESP_OK||esp_wifi_ap_get_sta_list_with_ip(&st,&ips)!=ESP_OK)return "";String rip=webServer.client().remoteIP().toString();for(int i=0;i<ips.num;i++)if(ips.sta[i].ip.addr&&IPAddress(ips.sta[i].ip.addr).toString()==rip)return macText(ips.sta[i].mac);return "";}
 uint16_t secPermissionsForMac(String mac){if(isAdmin(mac))return SEC_PERM_ALL;for(int i=0;i<knownDeviceCount;i++)if(knownDeviceMacs[i]==mac)return knownDevicePerms[i];return SEC_PERM_DEFAULT;}
 bool needPermission(uint16_t p){if(adminOK()){adminSessionUntil=millis()+1800000UL;return true;}String m=secClientMac();if(m.length()&&(secPermissionsForMac(m)&p)==p)return true;webServer.send(403,"application/json","{\"ok\":false,\"error\":\"permission_denied\"}");secLog("PERMISSION_DENIED",m);return false;}
 bool adminOK(){String clientMac=secClientMac();return clientMac.length()&&clientMac==adminSessionMac&&webServer.hasHeader("X-Admin-Token")&&webServer.header("X-Admin-Token")==adminSessionToken&&adminSessionToken.length()&&(int32_t)(adminSessionUntil-millis())>0;}
@@ -324,8 +324,51 @@ void secPassword(){if(!needAdmin())return;String a=webServer.arg("current"),b=we
 void secAdminDelete(){if(!needAdmin())return;String m=normMac(webServer.arg("mac"));if(!isAdmin(m)||adminCount<=1){webServer.send(409,"application/json","{\"ok\":false,\"error\":\"last_admin_protected\"}");return;}removeAdmin(m);if(!saveSec()){webServer.send(500,"application/json","{\"ok\":false}");return;}webServer.send(200,"application/json","{\"ok\":true}");}
 void secList(){if(!needAdmin())return;String j="{\"ssid\":\""+jsonEscape(wifiSsid)+"\",\"admins\":[";for(int i=0;i<adminCount;i++){if(i)j+=",";j+="{\"mac\":\""+adminMacs[i]+"\",\"name\":\""+jsonEscape(adminNames[i])+"\",\"surname\":\""+jsonEscape(adminSurnames[i])+"\"}";}j+="],\"white\":[";for(int i=0;i<whiteCount;i++){if(i)j+=",";j+="\""+whiteMacs[i]+"\"";}j+="],\"black\":[";for(int i=0;i<blackCount;i++){if(i)j+=",";j+="\""+blackMacs[i]+"\"";}j+="],\"whiteOn\":"+String(whiteFilterEnabled?"true":"false")+",\"blackOn\":"+String(blackFilterEnabled?"true":"false")+"}";webServer.send(200,"application/json",j);}
 bool secAllowed(String m){return isAdmin(m)||(!whiteFilterEnabled&&!blackFilterEnabled)||(whiteFilterEnabled&&hasMac(m,whiteMacs,whiteCount))||(blackFilterEnabled&&!hasMac(m,blackMacs,blackCount));}
-void secEnforceConnected(){if(whiteFilterEnabled||blackFilterEnabled){esp_err_t e=esp_wifi_deauth_sta(0);if(e!=ESP_OK)Serial.printf("[SECURITY] deauth all failed: %d\n",(int)e);}}
-void secMac(){if(!needAdmin())return;String m=normMac(webServer.arg("mac")),l=webServer.arg("list"),a=webServer.arg("action");if(!m.length()||(l!="white"&&l!="black")||isAdmin(m)){webServer.send(400,"application/json","{\"ok\":false}");return;}String*arr=l=="white"?whiteMacs:blackMacs;uint8_t&n=l=="white"?whiteCount:blackCount;if(a=="remove")removeMac(m,arr,n);else if(a=="add"&&n<24){if(!hasMac(m,arr,n))arr[n++]=m;if(l=="white")removeMac(m,blackMacs,blackCount);else removeMac(m,whiteMacs,whiteCount);}else{webServer.send(409,"application/json","{\"ok\":false}");return;}if(!saveSec()){webServer.send(500,"application/json","{\"ok\":false}");return;}secEnforceConnected();webServer.send(200,"application/json","{\"ok\":true}");}
+void secEnforceConnected(){
+  // فقط ایستگاه‌های غیرمجاز قطع شوند؛ نشست و اتصال مدیر حفظ می‌شود.
+  if(!whiteFilterEnabled&&!blackFilterEnabled)return;
+  wifi_sta_list_t st={};
+  if(esp_wifi_ap_get_sta_list(&st)!=ESP_OK)return;
+  for(int i=0;i<st.num;i++){
+    String mac=macText(st.sta[i].mac);
+    if(secAllowed(mac))continue;
+    uint16_t aid=0;
+    esp_err_t ge=esp_wifi_ap_get_sta_aid(st.sta[i].mac,&aid);
+    if(ge==ESP_OK&&aid){
+      esp_err_t de=esp_wifi_deauth_sta(aid);
+      if(de!=ESP_OK)Serial.printf("[SECURITY] deauth %s failed: %d\\n",mac.c_str(),(int)de);
+      else secLog("STATION_REMOVED_BY_FILTER",mac);
+    }else Serial.printf("[SECURITY] could not get AID for %s: %d\\n",mac.c_str(),(int)ge);
+  }
+}
+void secMac(){
+  if(!needAdmin())return;
+  String m=normMac(webServer.arg("mac")),l=webServer.arg("list"),a=webServer.arg("action");
+  if(!m.length()||(l!="white"&&l!="black")||isAdmin(m)){
+    webServer.send(400,"application/json","{\\"ok\\":false,\\"error\\":\\"invalid_mac_or_list\\"}");return;
+  }
+  String oldWhite[24],oldBlack[24];
+  for(int i=0;i<24;i++){oldWhite[i]=whiteMacs[i];oldBlack[i]=blackMacs[i];}
+  uint8_t oldWhiteCount=whiteCount,oldBlackCount=blackCount;
+  String*arr=l=="white"?whiteMacs:blackMacs;
+  uint8_t&n=l=="white"?whiteCount:blackCount;
+  if(a=="remove")removeMac(m,arr,n);
+  else if(a=="add"){
+    if(!hasMac(m,arr,n)){
+      if(n>=24){webServer.send(409,"application/json","{\\"ok\\":false,\\"error\\":\\"list_full\\"}");return;}
+      arr[n++]=m;
+    }
+    if(l=="white")removeMac(m,blackMacs,blackCount);
+    else removeMac(m,whiteMacs,whiteCount);
+  }else{webServer.send(400,"application/json","{\\"ok\\":false,\\"error\\":\\"invalid_action\\"}");return;}
+  if(!saveSec()){
+    for(int i=0;i<24;i++){whiteMacs[i]=oldWhite[i];blackMacs[i]=oldBlack[i];}
+    whiteCount=oldWhiteCount;blackCount=oldBlackCount;
+    webServer.send(500,"application/json","{\\"ok\\":false,\\"error\\":\\"storage_write_failed\\"}");return;
+  }
+  secEnforceConnected();
+  webServer.send(200,"application/json","{\\"ok\\":true}");
+}
 void secFilter(){if(!needAdmin())return;String m=webServer.arg("mode");bool on=webServer.arg("enabled")=="1";if(m=="white"){if(on&&!whiteCount){webServer.send(409,"application/json","{\"ok\":false,\"error\":\"empty_whitelist\"}");return;}whiteFilterEnabled=on;if(on)blackFilterEnabled=false;}else if(m=="black"){blackFilterEnabled=on;if(on)whiteFilterEnabled=false;}else{webServer.send(400,"application/json","{}");return;}if(!saveSec()){webServer.send(500,"application/json","{\"ok\":false}");return;}secEnforceConnected();webServer.send(200,"application/json","{\"ok\":true}");}
 void secPublicReset(){if(!needAdmin())return;if(publicResetRequested||physicalConfirmKind){webServer.send(409,"application/json","{\"ok\":false}");return;}publicResetRequested=true;webServer.send(202,"application/json","{\"ok\":true,\"physical_confirmation_required\":true}");}
 void secWifi(){if(!needAdmin())return;String n=webServer.arg("ssid"),p=webServer.arg("password");n.trim();if(!n.length()||n.length()>32||(p.length()&&(p.length()<8||p.length()>63))){webServer.send(400,"application/json","{\"ok\":false,\"error\":\"invalid_wifi\"}");return;}String nextPassword=p.length()?p:wifiPassword;if(!securityPrefs.begin("padhsec",false)){webServer.send(500,"application/json","{\"ok\":false,\"error\":\"storage_unavailable\"}");return;}size_t sw=securityPrefs.putString("ssid",n);size_t pw=securityPrefs.putString("wifipw",nextPassword);String savedSsid=securityPrefs.getString("ssid",""),savedPassword=securityPrefs.getString("wifipw","");securityPrefs.end();if(!sw||!pw||savedSsid!=n||savedPassword!=nextPassword){webServer.send(500,"application/json","{\"ok\":false,\"error\":\"storage_write_failed\"}");return;}wifiSsid=n;wifiPassword=nextPassword;wifiRestartPending=true;wifiRestartAt=millis()+6500;webServer.sendHeader("Cache-Control","no-store");webServer.send(202,"application/json","{\"ok\":true,\"reconnect_required\":true,\"restart_delay_ms\":6500}");}
