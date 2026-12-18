@@ -38,11 +38,13 @@ bool displayAlwaysOn=false, displayIsAwake=true, displayNeedsRedraw=false;
 uint16_t displayTimeoutMinutes=TFT_DEFAULT_TIMEOUT_MIN;
 uint8_t tftBackGesture=0; // 0=triple click, 1=long press
 uint32_t displayLastActivityMs=0;
+volatile bool displayWebUpdatePending=false;
+SemaphoreHandle_t displaySettingsMutex=nullptr;
 void applyTftBrightness(uint8_t v){displayBrightness=constrain(v,5,255);analogWrite(TFT_BL_PIN,displayIsAwake?displayBrightness:0);}
 void wakeTftDisplay(){displayLastActivityMs=millis();if(!displayIsAwake){displayIsAwake=true;tft.writecommand(TFT_DISPON);applyTftBrightness(displayBrightness);displayNeedsRedraw=true;}}
 void serviceTftPower(){if(displayAlwaysOn||!displayTimeoutMinutes||!displayIsAwake)return;if((uint32_t)(millis()-displayLastActivityMs)>=(uint32_t)displayTimeoutMinutes*60000UL){displayIsAwake=false;analogWrite(TFT_BL_PIN,0);tft.writecommand(TFT_DISPOFF);}}
 void loadDisplaySettings(){if(!displayPrefs.begin("padhdisp",true))return;displayBrightness=constrain(displayPrefs.getUChar("bright",TFT_DEFAULT_BRIGHTNESS),5,255);displayAlwaysOn=displayPrefs.getBool("always",false);displayTimeoutMinutes=constrain(displayPrefs.getUShort("timeout",TFT_DEFAULT_TIMEOUT_MIN),1,120);tftBackGesture=constrain(displayPrefs.getUChar("back",0),0,1);displayPrefs.end();}
-bool saveDisplaySettings(){if(!displayPrefs.begin("padhdisp",false))return false;displayPrefs.putUChar("bright",displayBrightness);displayPrefs.putBool("always",displayAlwaysOn);displayPrefs.putUShort("timeout",displayTimeoutMinutes);displayPrefs.putUChar("back",tftBackGesture);displayPrefs.end();return true;}
+bool saveDisplaySettings(){if(displaySettingsMutex)xSemaphoreTake(displaySettingsMutex,portMAX_DELAY);if(!displayPrefs.begin("padhdisp",false)){if(displaySettingsMutex)xSemaphoreGive(displaySettingsMutex);return false;}displayPrefs.putUChar("bright",displayBrightness);displayPrefs.putBool("always",displayAlwaysOn);displayPrefs.putUShort("timeout",displayTimeoutMinutes);displayPrefs.putUChar("back",tftBackGesture);displayPrefs.end();if(displaySettingsMutex)xSemaphoreGive(displaySettingsMutex);return true;}
 
 // ============================================================
 // WIFI ACCESS POINT
@@ -2876,6 +2878,7 @@ void drawTftAlarmList(){
   tft.fillScreen(TFT_BLACK);tft.fillRect(TFT_UI_X,0,TFT_UI_W,28,TFT_DARKCYAN);
   tft.setTextColor(TFT_WHITE,TFT_DARKCYAN);tft.setTextSize(2);tft.setCursor(TFT_UI_X+8,6);tft.print("ALARMS");
   tft.setTextSize(1);
+  if(alarmMutex)xSemaphoreTake(alarmMutex,portMAX_DELAY);
   if(!sdReady||alarmCount==0){tft.setTextColor(TFT_LIGHTGREY,TFT_BLACK);tft.setCursor(TFT_UI_X+8,72);tft.print(!sdReady?"SD CARD UNAVAILABLE":"NO ALARMS SAVED");}
   else{
     if(tftAlarmSelection>=alarmCount)tftAlarmSelection=alarmCount-1;
@@ -2884,6 +2887,7 @@ void drawTftAlarmList(){
       tft.fillRoundRect(TFT_UI_X+4,y,TFT_UI_W-8,28,4,bg);tft.setTextColor(sel?TFT_WHITE:TFT_LIGHTGREY,bg);tft.setCursor(TFT_UI_X+10,y+5);String nm=a.name;if(nm.length()>16)nm=nm.substring(0,16);tft.print(nm);
       tft.setCursor(TFT_UI_X+10,y+17);tft.printf("%s  %s",a.time.c_str(),a.enabled?"ON":"OFF");}
   }
+  if(alarmMutex)xSemaphoreGive(alarmMutex);
   tft.setTextColor(TFT_CYAN,TFT_BLACK);tft.setCursor(TFT_UI_X+5,226);tft.print("UP/DOWN SELECT  CLICK TOGGLE");
 }
 void drawTftConnection(){
@@ -2898,6 +2902,7 @@ void drawTftConnection(){
   tft.setTextColor(TFT_CYAN,TFT_BLACK);tft.setCursor(TFT_UI_X+8,226);tft.print(tftBackGesture?"HOLD 1.2s: BACK":"3 CLICKS: BACK");
 }
 void serviceTftUi(){
+  if(displayWebUpdatePending){displayWebUpdatePending=false;wakeTftDisplay();applyTftBrightness(displayBrightness);musicUiRedrawPending=true;}
   serviceTftPower();if(!displayIsAwake)return;
   if(displayNeedsRedraw){tftMusicFrameReady=false;tftRelayFrameReady=false;tftMenuFrameReady=false;musicUiRedrawPending=true;displayNeedsRedraw=false;}
   if(tftMenuState){
@@ -3160,7 +3165,8 @@ void setup()
   audioCommandQueue=xQueueCreate(12,sizeof(AudioCommand));
   audioCommandAck=xSemaphoreCreateBinary();
   sdMutex=xSemaphoreCreateMutex();
-  if(!audioCommandQueue||!audioCommandAck||!sdMutex) Serial.println("[RTOS] ERROR: audio queue/SD mutex allocation failed");
+  displaySettingsMutex=xSemaphoreCreateMutex();
+  if(!audioCommandQueue||!audioCommandAck||!sdMutex||!displaySettingsMutex) Serial.println("[RTOS] ERROR: audio queue/SD mutex allocation failed");
   RelayWire.begin(RELAY_SDA_PIN,RELAY_SCL_PIN,100000);
   RelayWire.beginTransmission(RELAY_PCF_ADDRESS);
   RelayWire.write((uint8_t)0xFF);
