@@ -2423,7 +2423,7 @@ void handleApiDisplaySettings(){
     if(webServer.hasArg("timeout"))displayTimeoutMinutes=constrain(webServer.arg("timeout").toInt(),1,120);
     if(webServer.hasArg("back"))tftBackGesture=constrain(webServer.arg("back").toInt(),0,1);
     if(!saveDisplaySettings()){displayBrightness=oldB;displayAlwaysOn=oldA;displayTimeoutMinutes=oldT;tftBackGesture=oldBack;webServer.send(500,"application/json","{\"ok\":false}");return;}
-    wakeTftDisplay();applyTftBrightness(displayBrightness);
+    displayWebUpdatePending=true;
   }
   String j="{\"ok\":true,\"brightness\":"+String(displayBrightness)+",\"always\":"+String(displayAlwaysOn?"true":"false")+",\"timeout\":"+String(displayTimeoutMinutes)+",\"back\":"+String(tftBackGesture)+",\"contrastSupported\":false,\"backPin\":"+String(TFT_BL_PIN)+"}";
   webServer.sendHeader("Cache-Control","no-store");webServer.send(200,"application/json; charset=utf-8",j);
