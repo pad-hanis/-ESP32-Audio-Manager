@@ -5,6 +5,7 @@
 #include <SPI.h>
 #include <SD.h>
 #include <TFT_eSPI.h>
+#include <esp_wifi.h>
 
 #include <Wire.h>
 #include <RTClib.h>
@@ -50,10 +51,42 @@ bool saveDisplaySettings(){if(displaySettingsMutex)xSemaphoreTake(displaySetting
 // WIFI ACCESS POINT
 // ============================================================
 
-const char* AP_SSID = "ESP32-IMAGE-TEST";
-const char* AP_PASS = "12345678";
+String wifiSsid="ESP32-IMAGE-TEST",wifiPassword="12345678";
+const char* AP_SSID="ESP32-IMAGE-TEST";
+const char* AP_PASS="12345678";
 
 WebServer webServer(80);
+
+// ==================== NETWORK SECURITY ====================
+Preferences securityPrefs;
+String adminMacs[12],whiteMacs[24],blackMacs[24];uint8_t adminCount=0,whiteCount=0,blackCount=0;
+String adminPassword="0000",adminSessionToken;bool whiteFilterEnabled=false,blackFilterEnabled=false;
+uint32_t adminSessionUntil=0,wifiRestartAt=0;bool wifiRestartPending=false;
+struct PendingApStation{uint8_t mac[6];uint8_t aid;};QueueHandle_t apStationQueue=nullptr;
+String normMac(String m){m.trim();m.toUpperCase();m.replace("-",":");if(m.length()!=17)return "";for(int i=0;i<17;i++){if(i%3==2){if(m[i]!=':')return "";}else if(!isxdigit((unsigned char)m[i]))return "";}return m;}
+String macText(const uint8_t*m){char b[18];snprintf(b,sizeof(b),"%02X:%02X:%02X:%02X:%02X:%02X",m[0],m[1],m[2],m[3],m[4],m[5]);return String(b);}
+bool hasMac(String m,String*a,uint8_t n){for(int i=0;i<n;i++)if(a[i]==m)return true;return false;}
+bool isAdmin(String m){return hasMac(m,adminMacs,adminCount);}
+void removeMac(String m,String*a,uint8_t&n){for(int i=0;i<n;)if(a[i]==m){for(int j=i;j<n-1;j++)a[j]=a[j+1];a[--n]="";}else i++;}
+void parseMacs(String raw,String*a,uint8_t&n,uint8_t max){n=0;while(raw.length()&&n<max){int p=raw.indexOf(',');String m=normMac(p<0?raw:raw.substring(0,p));if(p<0)raw="";else raw.remove(0,p+1);if(m.length()&&!hasMac(m,a,n))a[n++]=m;}}
+bool saveSec(){if(!securityPrefs.begin("padhsec",false))return false;String a,w,b;for(int i=0;i<adminCount;i++){if(i)a+=",";a+=adminMacs[i];}for(int i=0;i<whiteCount;i++){if(i)w+=",";w+=whiteMacs[i];}for(int i=0;i<blackCount;i++){if(i)b+=",";b+=blackMacs[i];}securityPrefs.putString("admins",a);securityPrefs.putString("white",w);securityPrefs.putString("black",b);securityPrefs.putString("adminpw",adminPassword);securityPrefs.putBool("whiteOn",whiteFilterEnabled);securityPrefs.putBool("blackOn",blackFilterEnabled);securityPrefs.putString("ssid",wifiSsid);securityPrefs.putString("wifipw",wifiPassword);securityPrefs.end();return true;}
+void loadSec(){if(!securityPrefs.begin("padhsec",true))return;parseMacs(securityPrefs.getString("admins",""),adminMacs,adminCount,12);parseMacs(securityPrefs.getString("white",""),whiteMacs,whiteCount,24);parseMacs(securityPrefs.getString("black",""),blackMacs,blackCount,24);adminPassword=securityPrefs.getString("adminpw","0000");whiteFilterEnabled=securityPrefs.getBool("whiteOn",false);blackFilterEnabled=securityPrefs.getBool("blackOn",false);wifiSsid=securityPrefs.getString("ssid",wifiSsid);wifiPassword=securityPrefs.getString("wifipw",wifiPassword);securityPrefs.end();if(whiteFilterEnabled&&blackFilterEnabled)blackFilterEnabled=false;for(int i=0;i<adminCount;i++){removeMac(adminMacs[i],whiteMacs,whiteCount);removeMac(adminMacs[i],blackMacs,blackCount);}}
+bool adminOK(){return webServer.hasHeader("X-Admin-Token")&&webServer.header("X-Admin-Token")==adminSessionToken&&adminSessionToken.length()&&(int32_t)(adminSessionUntil-millis())>0;}
+bool needAdmin(){if(adminOK()){adminSessionUntil=millis()+1800000UL;return true;}webServer.send(401,"application/json","{\"ok\":false,\"error\":\"admin_required\"}");return false;}
+void secLog(const char*e,String d=""){Serial.printf("[SECURITY] %s %s\n",e,d.c_str());}
+void secLogin(){String m=normMac(webServer.arg("mac")),p=webServer.arg("password");if(!isAdmin(m)||p!=adminPassword){secLog("LOGIN_FAILED",m);webServer.send(403,"application/json","{\"ok\":false}");return;}char t[17];snprintf(t,sizeof(t),"%08lX%08lX",(unsigned long)esp_random(),(unsigned long)esp_random());adminSessionToken=t;adminSessionUntil=millis()+1800000UL;webServer.send(200,"application/json","{\"ok\":true,\"token\":\""+adminSessionToken+"\"}");}
+void secEnroll(){String m=normMac(webServer.arg("mac")),p=webServer.arg("password");if(!m.length()||p!=adminPassword){webServer.send(400,"application/json","{\"ok\":false}");return;}if(adminCount){if(!needAdmin())return;if(!isAdmin(m)){if(adminCount>=12){webServer.send(507,"application/json","{}");return;}adminMacs[adminCount++]=m;}}else{adminMacs[adminCount++]=m;secLog("FIRST_ADMIN_ENROLLED",m);}removeMac(m,whiteMacs,whiteCount);removeMac(m,blackMacs,blackCount);saveSec();if(adminCount==1&&adminSessionToken.length()==0)secLogin();else webServer.send(200,"application/json","{\"ok\":true}");}
+void secPassword(){if(!needAdmin())return;String a=webServer.arg("current"),b=webServer.arg("next");if(a!=adminPassword||b.length()<4||b.length()>32||b!=webServer.arg("repeat")){webServer.send(400,"application/json","{\"ok\":false}");return;}adminPassword=b;saveSec();secLog("ADMIN_PASSWORD_CHANGED");webServer.send(200,"application/json","{\"ok\":true}");}
+void secAdminDelete(){if(!needAdmin())return;String m=normMac(webServer.arg("mac"));if(!isAdmin(m)||adminCount<=1){webServer.send(409,"application/json","{\"ok\":false,\"error\":\"last_admin_protected\"}");return;}removeMac(m,adminMacs,adminCount);saveSec();secLog("ADMIN_REMOVED",m);webServer.send(200,"application/json","{\"ok\":true}");}
+void secList(){if(!needAdmin())return;String j="{\"admins\":[";for(int i=0;i<adminCount;i++){if(i)j+=",";j+="\""+adminMacs[i]+"\"";}j+="],\"white\":[";for(int i=0;i<whiteCount;i++){if(i)j+=",";j+="\""+whiteMacs[i]+"\"";}j+="],\"black\":[";for(int i=0;i<blackCount;i++){if(i)j+=",";j+="\""+blackMacs[i]+"\"";}j+="],\"whiteOn\":"+String(whiteFilterEnabled?"true":"false")+",\"blackOn\":"+String(blackFilterEnabled?"true":"false")+"}";webServer.send(200,"application/json",j);}
+void secMac(){if(!needAdmin())return;String m=normMac(webServer.arg("mac")),l=webServer.arg("list"),a=webServer.arg("action");if(!m.length()||(l!="white"&&l!="black")||isAdmin(m)){webServer.send(400,"application/json","{\"ok\":false}");return;}String*arr=l=="white"?whiteMacs:blackMacs;uint8_t&n=l=="white"?whiteCount:blackCount;if(a=="remove")removeMac(m,arr,n);else if(a=="add"&&n<24){if(!hasMac(m,arr,n))arr[n++]=m;}else{webServer.send(409,"application/json","{\"ok\":false}");return;}saveSec();webServer.send(200,"application/json","{\"ok\":true}");}
+void secFilter(){if(!needAdmin())return;String m=webServer.arg("mode");bool on=webServer.arg("enabled")=="1";if(m=="white"){if(on&&!whiteCount){webServer.send(409,"application/json","{\"ok\":false,\"error\":\"empty_whitelist\"}");return;}whiteFilterEnabled=on;if(on)blackFilterEnabled=false;}else if(m=="black"){blackFilterEnabled=on;if(on)whiteFilterEnabled=false;}else{webServer.send(400,"application/json","{}");return;}saveSec();secLog("FILTER_CHANGED",m+(on?" ON":" OFF"));webServer.send(200,"application/json","{\"ok\":true}");}
+void secWifi(){if(!needAdmin())return;String n=webServer.arg("ssid"),p=webServer.arg("password");if(!n.length()||n.length()>32||p.length()<8||p.length()>63){webServer.send(400,"application/json","{\"ok\":false}");return;}wifiSsid=n;wifiPassword=p;saveSec();wifiRestartPending=true;wifiRestartAt=millis()+1300;secLog("WIFI_CHANGED",n);webServer.send(200,"application/json","{\"ok\":true}");}
+void secStations(){if(!needAdmin())return;wifi_sta_list_t st={};esp_wifi_ap_get_sta_list(&st);String j="{\"stations\":[";for(int i=0;i<st.num;i++){if(i)j+=",";String m=macText(st.sta[i].mac);j+="{\"mac\":\""+m+"\",\"admin\":"+String(isAdmin(m)?"true":"false")+"}";}j+="]}";webServer.send(200,"application/json",j);}
+void secEvent(WiFiEvent_t e,WiFiEventInfo_t i){if(e==ARDUINO_EVENT_WIFI_AP_STACONNECTED&&apStationQueue){PendingApStation p={};memcpy(p.mac,i.wifi_ap_staconnected.mac,6);p.aid=i.wifi_ap_staconnected.aid;xQueueSend(apStationQueue,&p,0);}}
+void secProcess(){if(!apStationQueue)return;PendingApStation p;while(xQueueReceive(apStationQueue,&p,0)==pdTRUE){String m=macText(p.mac);bool ok=isAdmin(m)||(!whiteFilterEnabled&&!blackFilterEnabled)||(whiteFilterEnabled&&hasMac(m,whiteMacs,whiteCount))||(blackFilterEnabled&&!hasMac(m,blackMacs,blackCount));if(!ok){esp_wifi_deauth_sta(p.aid);secLog("STATION_BLOCKED",m);}}}
+void secWifiRestart(){if(!wifiRestartPending||(int32_t)(millis()-wifiRestartAt)<0)return;wifiRestartPending=false;adminSessionToken="";WiFi.softAPdisconnect(true);vTaskDelay(pdMS_TO_TICKS(300));bool ok=WiFi.softAP(wifiSsid.c_str(),wifiPassword.c_str(),6,false,4);Serial.printf("[WIFI] Restart %s SSID=%s\n",ok?"OK":"FAILED",wifiSsid.c_str());}
+
 
 // ============================================================
 // SD CARD - existing tested wiring
@@ -1439,7 +1472,20 @@ input[type=range].volume-range{appearance:none;height:8px;border-radius:99px;bac
   <section id="today" class="pg"><article class="card"><h2>برنامه امروز</h2><p id="tdate" class="muted"></p><div id="tlist"><div class="banner">برنامه امروز تا زمان اضافه شدن زمان‌بند واقعی و API ساعت در فریمور قابل محاسبه نیست.</div></div></article></section>
   <section id="settings" class="pg">
     <article class="card"><h2>اطلاعات دستگاه</h2><dl id="sinfo" class="sys"></dl></article>
-     <article class="card"><h2>نام‌گذاری ۸ رله</h2><form id="relaynames" class="formrow"><div class="field"><label>نام رله ۱</label><input name="relayName0" maxlength="32" required></div><div class="field"><label>نام رله ۲</label><input name="relayName1" maxlength="32" required></div><div class="field"><label>نام رله ۳</label><input name="relayName2" maxlength="32" required></div><div class="field"><label>نام رله ۴</label><input name="relayName3" maxlength="32" required></div><div class="field"><label>نام رله ۵</label><input name="relayName4" maxlength="32" required></div><div class="field"><label>نام رله ۶</label><input name="relayName5" maxlength="32" required></div><div class="field"><label>نام رله ۷</label><input name="relayName6" maxlength="32" required></div><div class="field"><label>نام رله ۸</label><input name="relayName7" maxlength="32" required></div><button class="primary" type="submit">ذخیره نام رله‌ها</button></form><p class="note">PCF8574 با آدرس 0x20، باس مستقل GPIO16 و GPIO17، خروجی active-low.</p></article>
+     <article class="card"><h2>مدیریت شبکه و امنیت</h2>
+      <p class="note">امکانات عادی دستگاه عمومی است؛ این بخش فقط برای مدیران است.</p>
+      <div class="field"><label>MAC دستگاه مدیر</label><input id="secMacSelf" maxlength="17" placeholder="AA:BB:CC:DD:EE:FF"></div>
+      <div class="field"><label>رمز مشترک مدیران</label><input id="secPwLogin" type="password"></div>
+      <button id="secLogin" type="button">ثبت اولین مدیر / ورود</button>
+      <div id="secPanel" hidden>
+       <h3>تغییر Wi-Fi</h3><input id="secSSID" maxlength="32" placeholder="نام شبکه"><input id="secWifiPw" type="password" maxlength="63" placeholder="رمز جدید (حداقل ۸ نویسه)"><button id="secSaveWifi" type="button">ذخیره شبکه</button>
+       <h3>دستگاه‌های متصل</h3><div id="secConnected" class="list"></div>
+       <h3>فیلترها</h3><label><input id="secWhite" type="checkbox"> Whitelist</label><label><input id="secBlack" type="checkbox"> Blacklist</label><div id="secLists"></div>
+       <h3>مدیران</h3><div id="secAdmins"></div><input id="secAddMac" maxlength="17" placeholder="MAC مدیر جدید"><button id="secAdd" type="button">افزودن مدیر</button>
+       <h3>تغییر رمز مدیران</h3><input id="secOld" type="password" placeholder="رمز فعلی"><input id="secNew" type="password" placeholder="رمز جدید"><input id="secAgain" type="password" placeholder="تکرار رمز"><button id="secChange" type="button">تغییر رمز مشترک</button>
+      </div>
+    </article>
+    <article class="card"><h2>نام‌گذاری ۸ رله</h2><form id="relaynames" class="formrow"><div class="field"><label>نام رله ۱</label><input name="relayName0" maxlength="32" required></div><div class="field"><label>نام رله ۲</label><input name="relayName1" maxlength="32" required></div><div class="field"><label>نام رله ۳</label><input name="relayName2" maxlength="32" required></div><div class="field"><label>نام رله ۴</label><input name="relayName3" maxlength="32" required></div><div class="field"><label>نام رله ۵</label><input name="relayName4" maxlength="32" required></div><div class="field"><label>نام رله ۶</label><input name="relayName5" maxlength="32" required></div><div class="field"><label>نام رله ۷</label><input name="relayName6" maxlength="32" required></div><div class="field"><label>نام رله ۸</label><input name="relayName7" maxlength="32" required></div><button class="primary" type="submit">ذخیره نام رله‌ها</button></form><p class="note">PCF8574 با آدرس 0x20، باس مستقل GPIO16 و GPIO17، خروجی active-low.</p></article>
     <article class="card"><h2>تنظیمات نمایشگر</h2><p class="note">روشنایی بک‌لایت از GPIO2 (D2) کنترل می‌شود. کنتراست مستقل در درایور فعلی پشتیبانی نمی‌شود.</p><div class="field"><label for="displayBrightness">روشنایی: <strong id="displayBrightnessValue">۷۱٪</strong></label><input id="displayBrightness" type="range" min="5" max="255" value="180"></div><div class="field"><label><input id="displayAlways" type="checkbox"> همیشه روشن (Always On)</label></div><div class="field"><label for="displayTimeout">خاموشی خودکار پس از (دقیقه)</label><select id="displayTimeout"><option value="1">۱ دقیقه</option><option value="2">۲ دقیقه</option><option value="5" selected>۵ دقیقه</option><option value="10">۱۰ دقیقه</option><option value="15">۱۵ دقیقه</option><option value="30">۳۰ دقیقه</option><option value="60">۶۰ دقیقه</option><option value="120">۱۲۰ دقیقه</option></select></div><div class="field"><label for="backGesture">عملکرد BACK در منوی فیزیکی</label><select id="backGesture"><option value="0">سه بار کلیک</option><option value="1">نگه‌داشتن کلید به مدت ۱٫۲ ثانیه</option></select></div><button id="saveDisplay" class="primary" type="button">ذخیره تنظیمات نمایشگر</button><p class="note" id="displayNote">تایمر با فعالیت معتبر جوی‌استیک بازنشانی می‌شود.</p></article><article class="card"><h2>کنترل جوی‌استیک</h2><p class="note">برای هر فرمان یک عملکرد انتخاب کن؛ عملکردهای فعال تکراری نیستند. با غیرفعال‌کردن یک فرمان، عملکرد آزادشده دوباره در فهرست فرمان‌های دیگر ظاهر می‌شود. چهار کلیک برای ورود/خروج از صفحهٔ رله‌ها ثابت است. تنظیمات در حافظهٔ داخلی ESP32 ذخیره می‌شوند.</p><div id="joyMap" class="list"><div class="empty">در حال خواندن تنظیمات جوی‌استیک…</div></div><p class="note">GPIO34 و GPIO35 و کلید GPIO4 بدون تغییر باقی می‌مانند.</p></article>
     <article class="card"><h2>تنظیم سریع</h2><p class="muted small">این عمل صدا را روی ۲۵٪ تنظیم می‌کند و حالت پخش را به «یک‌بار» برمی‌گرداند.</p><button id="reset" class="primary">بازگردانی تنظیم پخش</button></article>
   </section>
@@ -1455,7 +1501,7 @@ const MODE=['once','repeat1','repeatall','shuffle'];
 let RELAY_NAMES=Array.from({length:8},(_,i)=>'رله '+(i+1));
 const TODO=[];
 let S=null,CUR=[],TM=null,AL=[],alOK=null,tmOK=null,q=Promise.resolve(),fails=0,busy=false,F='/',page='home';
-function req(path,o={},ms=7000){const run=()=>{const c=new AbortController(),t=setTimeout(()=>c.abort(),ms);return fetch(path,Object.assign({signal:c.signal,cache:'no-store'},o)).finally(()=>clearTimeout(t))};const p=q.then(run,run);q=p.catch(()=>{});return p}
+function req(path,o={},ms=7000){const run=()=>{const c=new AbortController(),t=setTimeout(()=>c.abort(),ms),headers=Object.assign({},o.headers||{}),token=localStorage.getItem('padh_admin_token');if(token)headers['X-Admin-Token']=token;return fetch(path,Object.assign({signal:c.signal,cache:'no-store'},o,{headers})).finally(()=>clearTimeout(t))};const p=q.then(run,run);q=p.catch(()=>{});return p}
 function toast(m,bad=false){if(!bad)return;const t=h('div',{class:'toast bad'},m);$('#toasts').append(t);setTimeout(()=>t.remove(),3200)}
 function setConn(ok,msg){for(const s of ['#conn','#conn2']){const c=$(s);if(c){c.textContent=msg;c.className='pill '+(ok?'ok':'bad')}}}
 function tmText(){return TM?new Intl.DateTimeFormat('fa-IR-u-ca-persian',{dateStyle:'full',timeStyle:'short'}).format(new Date(TM.y,TM.m-1,TM.d,TM.h,TM.i,TM.s||0)):(tmOK===false?'نیازمند پشتیبانی ساعت RTC در فریمور':'نامشخص')}
@@ -1498,6 +1544,16 @@ function renderSettings(){const dl=$('#sinfo');dl.replaceChildren();const row=(k
 const JOY_GESTURES=['حرکت به بالا','حرکت به پایین','حرکت به چپ','حرکت به راست','یک‌بار کلیک'];
 const JOY_ACTIONS=[['off','غیرفعال'],['prev','آهنگ قبلی'],['next','آهنگ بعدی'],['voldown','کاهش صدا'],['volup','افزایش صدا'],['toggle','پخش / مکث'],['stop','توقف']];
 let joyMapValues=['prev','next','voldown','volup','toggle'];
+
+async function secPost(path,obj){return req(path,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(obj)})}
+async function secRefresh(){if(!localStorage.getItem('padh_admin_token')){$('#secPanel').hidden=true;return}try{let r=await req('/api/security/list');if(!r.ok)throw Error();let d=await r.json();$('#secPanel').hidden=false;$('#secWhite').checked=d.whiteOn;$('#secBlack').checked=d.blackOn;$('#secLists').replaceChildren();for(const [kind,arr] of [['white',d.white],['black',d.black]]){let box=h('div',{class:'item'},h('b',{},kind==='white'?'Whitelist':'Blacklist'));arr.forEach(mac=>box.append(h('span',{},mac),h('button',{type:'button',onclick:async()=>{await secPost('/api/security/mac',{mac,list:kind,action:'remove'});secRefresh()}},'حذف')));$('#secLists').append(box)}$('#secAdmins').replaceChildren();d.admins.forEach(mac=>$('#secAdmins').append(h('div',{class:'item'},mac,h('button',{type:'button',onclick:async()=>{await secPost('/api/security/admin/delete',{mac});secRefresh()}},'حذف مدیر'))));r=await req('/api/security/stations');if(r.ok){d=await r.json();$('#secConnected').replaceChildren();d.stations.forEach(x=>{let menu=h('details',{},h('summary',{},'⋮'),h('button',{type:'button',onclick:async()=>{await secPost('/api/security/mac',{mac:x.mac,list:'white',action:'add'});secRefresh()}},'افزودن به سفید'),h('button',{type:'button',onclick:async()=>{await secPost('/api/security/mac',{mac:x.mac,list:'black',action:'add'});secRefresh()}},'افزودن به سیاه'));$('#secConnected').append(h('div',{class:'item'},x.mac+(x.admin?' · مدیر':''),menu))})}}catch(e){localStorage.removeItem('padh_admin_token');$('#secPanel').hidden=true}}
+$('#secLogin')?.addEventListener('click',async()=>{let mac=$('#secMacSelf').value,pw=$('#secPwLogin').value;try{let r=await secPost('/api/security/enroll',{mac,password:pw});if(!r.ok)r=await secPost('/api/security/login',{mac,password:pw});if(!r.ok)throw Error();let d=await r.json();if(d.token)localStorage.setItem('padh_admin_token',d.token);else{r=await secPost('/api/security/login',{mac,password:pw});if(!r.ok)throw Error();localStorage.setItem('padh_admin_token',(await r.json()).token)}secRefresh()}catch(e){toast('ورود یا ثبت مدیر ناموفق بود',true)}});
+$('#secSaveWifi')?.addEventListener('click',async()=>{let r=await secPost('/api/security/wifi',{ssid:$('#secSSID').value,password:$('#secWifiPw').value});if(!r.ok)toast('ذخیره شبکه ناموفق بود',true);else toast('اطلاعات ذخیره شد؛ شبکه مجدداً راه‌اندازی می‌شود')});
+$('#secWhite')?.addEventListener('change',async e=>{if(e.target.checked)$('#secBlack').checked=false;let r=await secPost('/api/security/filter',{mode:'white',enabled:e.target.checked?'1':'0'});if(!r.ok)toast('Whitelist بدون MAC مجاز فعال نمی‌شود',true);secRefresh()});
+$('#secBlack')?.addEventListener('change',async e=>{if(e.target.checked)$('#secWhite').checked=false;let r=await secPost('/api/security/filter',{mode:'black',enabled:e.target.checked?'1':'0'});if(!r.ok)toast('تغییر فیلتر ناموفق بود',true);secRefresh()});
+$('#secAdd')?.addEventListener('click',async()=>{let r=await secPost('/api/security/enroll',{mac:$('#secAddMac').value,password:$('#secPwLogin').value});if(!r.ok)toast('افزودن مدیر ناموفق بود',true);secRefresh()});
+$('#secChange')?.addEventListener('click',async()=>{let r=await secPost('/api/security/password',{current:$('#secOld').value,next:$('#secNew').value,repeat:$('#secAgain').value});if(!r.ok)toast('تغییر رمز مدیران ناموفق بود',true);else toast('رمز مدیران تغییر کرد')});
+
 async function loadDisplaySettings(){try{const r=await req('/api/display');if(!r.ok)throw Error();const d=await r.json();$('#displayBrightness').value=d.brightness;$('#displayBrightnessValue').textContent=fa(Math.round(d.brightness*100/255))+'٪';$('#displayAlways').checked=!!d.always;$('#displayTimeout').value=String(d.timeout);$('#backGesture').value=String(d.back||0);$('#displayNote').textContent='بک‌لایت GPIO'+d.backPin+' فعال است؛ کنتراست مستقل پشتیبانی نمی‌شود.'}catch(_){$('#displayNote').textContent='خواندن تنظیمات نمایشگر ناموفق بود.'}}
 $('#displayBrightness').addEventListener('input',e=>$('#displayBrightnessValue').textContent=fa(Math.round(Number(e.target.value)*100/255))+'٪');
 $('#saveDisplay').addEventListener('click',async()=>{const body=new URLSearchParams({brightness:$('#displayBrightness').value,always:$('#displayAlways').checked?'1':'0',timeout:$('#displayTimeout').value,back:$('#backGesture').value});try{const r=await req('/api/display',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body});if(!r.ok)throw Error();toast('تنظیمات نمایشگر ذخیره شد');await loadDisplaySettings()}catch(_){toast('ذخیره تنظیمات نمایشگر ناموفق بود',true)}});
@@ -1509,7 +1565,7 @@ let seekTimer=null;const seekRequest=async p=>{try{const r=await req('/seek?p='+
 $('#reset').addEventListener('click',async()=>{if(!confirm('بلندی صدا روی ۲۵٪ و حالت پخش روی «یک‌بار» تنظیم شود؟'))return;await act('/volume?v=25');await act('/mode?m=once')});
 function applySectionLocks(){[['seekEnable',['homeSeekbar','seekbar']],['volumeEnable',['vol','pvol']],['relayEnable',['quickRelays']],['eqLock',['eqbass','eqmid','eqtreble','eqreset']]].forEach(([id,ids])=>{const c=$('#'+id);ids.forEach(x=>{const e=$('#'+x);if(e){e.disabled=!!(c&&!c.checked);if(x==='quickRelays')e.classList.toggle('section-disabled',!!(c&&!c.checked));}})});}
 ['seekEnable','volumeEnable','relayEnable','eqLock'].forEach(id=>{const el=$('#'+id);if(el){const saved=localStorage.getItem('padhanis_'+id);if(saved!==null)el.checked=saved==='1';el.addEventListener('change',()=>{localStorage.setItem('padhanis_'+id,el.checked?'1':'0');applySectionLocks();});}});
-function route(){page=(location.hash||'#home').slice(1);if(!$('#'+page))page='home';$$('.pg').forEach(s=>s.classList.toggle('on',s.id===page));$$('#tabs a').forEach(a=>{const on=a.getAttribute('href')==='#'+page;a.classList.toggle('on',on);if(on)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});const names={home:'داشبورد',player:'پخش موسیقی',alarms:'زنگ‌ها و برنامه‌ها',files:'مدیریت کارت حافظه',today:'برنامه امروز',settings:'تنظیمات'};$('#pagetitle').textContent=names[page]||names.home;if(page==='home'){loadRelayNames()}else if(page==='alarms'){loadAlarms();loadAlarmFiles();loadTime();loadRelayNames()}else if(page==='player'){loadFiles()}else if(page==='files')loadFiles();else if(page==='today')renderToday();else if(page==='settings'){renderSettings();loadRelayNames();loadJoyMap();loadDisplaySettings()}}
+function route(){page=(location.hash||'#home').slice(1);if(!$('#'+page))page='home';$$('.pg').forEach(s=>s.classList.toggle('on',s.id===page));$$('#tabs a').forEach(a=>{const on=a.getAttribute('href')==='#'+page;a.classList.toggle('on',on);if(on)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});const names={home:'داشبورد',player:'پخش موسیقی',alarms:'زنگ‌ها و برنامه‌ها',files:'مدیریت کارت حافظه',today:'برنامه امروز',settings:'تنظیمات'};$('#pagetitle').textContent=names[page]||names.home;if(page==='home'){loadRelayNames()}else if(page==='alarms'){loadAlarms();loadAlarmFiles();loadTime();loadRelayNames()}else if(page==='player'){loadFiles()}else if(page==='files')loadFiles();else if(page==='today')renderToday();else if(page==='settings'){renderSettings();loadRelayNames();loadJoyMap();loadDisplaySettings();secRefresh()}}
 addEventListener('hashchange',route);document.addEventListener('visibilitychange',()=>{if(!document.hidden)status()});setInterval(()=>{if(!busy&&!document.hidden)status()},4000);setInterval(()=>{if(!busy&&!document.hidden&&tmOK!==false)loadTime()},30000);(async()=>{await status();await loadTime();route()})();
 </script>
 </body>
@@ -2676,6 +2732,15 @@ void setupWebServer()
   webServer.on("/speed", HTTP_GET, handlePlaybackSpeed);
   webServer.on("/relay/manual", HTTP_GET, handleManualRelay);
   webServer.on("/api/status", HTTP_GET, handleApiStatus);
+  webServer.on("/api/security/login",HTTP_POST,secLogin);
+  webServer.on("/api/security/enroll",HTTP_POST,secEnroll);
+  webServer.on("/api/security/password",HTTP_POST,secPassword);
+  webServer.on("/api/security/admin/delete",HTTP_POST,secAdminDelete);
+  webServer.on("/api/security/list",HTTP_GET,secList);
+  webServer.on("/api/security/mac",HTTP_POST,secMac);
+  webServer.on("/api/security/filter",HTTP_POST,secFilter);
+  webServer.on("/api/security/wifi",HTTP_POST,secWifi);
+  webServer.on("/api/security/stations",HTTP_GET,secStations);
   webServer.on("/api/display", HTTP_GET, handleApiDisplaySettings);
   webServer.on("/api/display", HTTP_POST, handleApiDisplaySettings);
   webServer.on("/api/joystick", HTTP_GET, handleApiJoystickLocked);
@@ -2710,6 +2775,7 @@ void setupWebServer()
   webServer.on("/alarm/rename", HTTP_POST, handleAlarmRenameLocked);
   webServer.onNotFound(handleNotFound);
 
+  webServer.collectHeaders("X-Admin-Token");
   webServer.begin();
 
   Serial.println(
@@ -2896,8 +2962,8 @@ void drawTftConnection(){
   tft.fillScreen(TFT_BLACK);tft.fillRect(TFT_UI_X,0,TFT_UI_W,28,TFT_DARKCYAN);
   tft.setTextColor(TFT_WHITE,TFT_DARKCYAN);tft.setTextSize(2);tft.setCursor(TFT_UI_X+8,6);tft.print("CONNECT");
   tft.setTextSize(1);tft.setTextColor(TFT_WHITE,TFT_BLACK);
-  tft.setCursor(TFT_UI_X+8,48);tft.print("Wi-Fi:");tft.setCursor(TFT_UI_X+8,62);tft.print(AP_SSID);
-  tft.setCursor(TFT_UI_X+8,88);tft.print("Password:");tft.setCursor(TFT_UI_X+8,102);tft.print(AP_PASS);
+  tft.setCursor(TFT_UI_X+8,48);tft.print("Wi-Fi:");tft.setCursor(TFT_UI_X+8,62);tft.print(wifiSsid);
+  tft.setCursor(TFT_UI_X+8,88);tft.print("Password:");tft.setCursor(TFT_UI_X+8,102);tft.print(wifiPassword);
   tft.setCursor(TFT_UI_X+8,128);tft.print("Device address:");
   tft.setCursor(TFT_UI_X+8,142);String localUrl="http://";String localIp=WiFi.softAPIP().toString();if(WiFi.getMode()==WIFI_AP&&localIp!="0.0.0.0"){localUrl+=localIp;tft.print(localUrl);}else tft.print("Wi-Fi AP OFF");
   tft.setTextColor(TFT_YELLOW,TFT_BLACK);tft.setCursor(TFT_UI_X+8,178);tft.print("QR CODE NOT AVAILABLE");
@@ -3071,7 +3137,7 @@ void webTask(void* parameter)
   (void)parameter;
   for(;;)
   {
-    webServer.handleClient();
+    webServer.handleClient();secProcess();secWifiRestart();
     vTaskDelay(pdMS_TO_TICKS(1));
   }
 }
@@ -3081,7 +3147,7 @@ void controlTask(void* parameter)
   for(;;)
   {
     // فقط در صورت شکست ساخت Web Task، وب‌سرور موقتاً از این Task سرویس می‌گیرد.
-    if(!webTaskHandle) webServer.handleClient();
+    if(!webTaskHandle){webServer.handleClient();secProcess();secWifiRestart();}
 
     // منطق جوی‌استیک به playlist دسترسی دارد؛ فقط بخش کوتاه پردازش
     // زیر قفل است. رسم TFT بعد از آزاد شدن قفل انجام می‌شود.
@@ -3181,10 +3247,9 @@ void setup()
   // WiFi Access Point
   // ----------------------------------------------------------
 
-  WiFi.mode(WIFI_AP);
-  WiFi.setSleep(false);
-
-  bool apStarted = WiFi.softAP(AP_SSID, AP_PASS, 6, false, 4);
+  loadSec();apStationQueue=xQueueCreate(12,sizeof(PendingApStation));WiFi.onEvent(secEvent);
+  WiFi.mode(WIFI_AP);WiFi.setSleep(false);
+  bool apStarted = WiFi.softAP(wifiSsid.c_str(), wifiPassword.c_str(), 6, false, 4);
 
   if (apStarted)
   {
@@ -3197,7 +3262,7 @@ void setup()
     );
 
     Serial.println(
-      AP_SSID
+      wifiSsid
     );
 
     Serial.print(
@@ -3239,7 +3304,7 @@ void setup()
   Serial.println("[READY] Connect to WiFi:");
 
   Serial.println(
-    AP_SSID
+    wifiSsid
   );
 
   Serial.println(
