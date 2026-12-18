@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include "PadhanisAudioTypes.h"
 #include <WiFi.h>
 #include <Preferences.h>
 #include <WebServer.h>
@@ -50,40 +51,8 @@ static constexpr uint16_t PADHANIS_ORIG_TFT_YELLOW = TFT_YELLOW;
 #define TFT_YELLOW padhanisSwap565(PADHANIS_ORIG_TFT_YELLOW)
 
 
-// Core data types are defined before function declarations so Arduino's
-// auto-prototype generator can safely handle functions using these types.
-struct AlarmItem
-{
-  uint32_t id;
-  String name;
-  String time;       // HH:MM
-  String file;       // absolute path to an MP3 on the SD card
-  uint8_t daysMask;  // bit 0=Saturday ... bit 6=Friday
-  String date;       // YYYY-MM-DD for one-time alarms, empty for recurring alarms
-  uint8_t repeatCount;
-  float gain;
-  bool enabled;
-  String lastFired;  // persisted minute key to avoid duplicate firing after reset
-  String endTime;
-  uint8_t relayMask;
-};
-
-enum AudioCommandType : uint8_t { AC_PLAY, AC_PAUSE, AC_STOP, AC_NEXT, AC_PREVIOUS, AC_PLAY_INDEX, AC_SEEK, AC_TOGGLE, AC_ALARM, AC_SET_VOLUME, AC_SELECT_INDEX };
-struct AudioCommand
-{
-  AudioCommandType type;
-  int32_t value;
-  uint32_t bytePosition;
-  float gain;
-  uint8_t repeats;
-  bool acknowledge;
-  char path[192];
-};
-
-// Forward declaration required by Arduino IDE auto-generated prototypes.
+// Explicit declaration retained for the TFT redraw flag used by later helpers.
 extern bool musicUiRedrawPending;
-struct AlarmItem;
-struct AudioCommand;
 
 // Explicit declarations: these handlers/settings helpers are defined later
 // in the sketch, after setupTft()/setupWebServer().
@@ -368,7 +337,7 @@ uint32_t joyLastActionMs=0, joyLastPressMs=0;
 uint32_t joyNeutralSinceMs=0, joyCandidateSinceMs=0;
 // Volume starts changing only after a deliberate 1-second hold.
 uint32_t joyVolumeHoldSinceMs=0, joyVolumeRepeatMs=0;
-const uint32_t JOY_VOLUME_HOLD_DELAY_MS = 450;
+const uint32_t JOY_VOLUME_HOLD_DELAY_MS = 1000;
 // Repeat interval is configurable and applies only to held volume commands.
 
 const float JOY_VOLUME_STEP = 0.02f; // 2% per repeat = about 20% per second
@@ -1561,6 +1530,11 @@ button:hover:not(:disabled) { background:#76694f; }
 .ctl .main { color:#fff !important; }
 #home .quick-relay-grid button, #home .quick-relay-grid button.on { color:#fff !important; }
 .file-actions button, .alarm-actions button { color:#fff !important; background:#887b61 !important; }
+
+/* Readable native selection controls and high-contrast action buttons. */
+button,.quick-relay-grid button,.quick-relay-grid button.on{color:#fff}
+select,select option,select optgroup{background-color:#f4efdf!important;color:#252525!important}
+select{border-color:#c9bea4!important;color-scheme:light}
 </style>
 </head>
 <body>
@@ -2768,69 +2742,139 @@ bool copyTree(const String& src,const String& dst,int depth=0){
 
 static uint32_t readId3SyncSafe(const uint8_t* b)
 {
-  return ((uint32_t)(b[0]&0x7F)<<21)|((uint32_t)(b[1]&0x7F)<<14)|((uint32_t)(b[2]&0x7F)<<7)|(uint32_t)(b[3]&0x7F);
+  return ((uint32_t)(b[0]&0x7F)<<21)|((uint32_t)(b[1]&0x7F)<<14)|
+         ((uint32_t)(b[2]&0x7F)<<7)|(uint32_t)(b[3]&0x7F);
 }
 
-// Extract the first embedded ID3v2 APIC (album-picture) frame.
-// Supports ID3v2.3/v2.4 and Latin-1/UTF-8 descriptions; unsupported encodings
-// are skipped safely rather than returning a corrupt image.
-static bool readEmbeddedMp3Cover(const String& trackPath, uint8_t** imageOut, size_t* sizeOut, const char** mimeOut)
+static uint32_t readId3BigEndian(const uint8_t* b)
+{
+  return ((uint32_t)b[0]<<24)|((uint32_t)b[1]<<16)|((uint32_t)b[2]<<8)|(uint32_t)b[3];
+}
+
+static bool detectCoverMime(const uint8_t* data,size_t size,const char** mimeOut)
+{
+  if(!data||!mimeOut)return false;
+  static const uint8_t pngSig[8]={0x89,'P','N','G',0x0D,0x0A,0x1A,0x0A};
+  if(size>=8&&memcmp(data,pngSig,sizeof(pngSig))==0){*mimeOut="image/png";return true;}
+  if(size>=3&&data[0]==0xFF&&data[1]==0xD8&&data[2]==0xFF){*mimeOut="image/jpeg";return true;}
+  return false;
+}
+
+// Extract one bounded ID3v2.3/v2.4 APIC image. The APIC frame is read into
+// one allocation; after validating its metadata, the image is compacted in
+// place to avoid allocating a second full-size image buffer.
+static bool readEmbeddedMp3Cover(const String& trackPath,uint8_t** imageOut,size_t* sizeOut,const char** mimeOut)
 {
   if(!imageOut||!sizeOut||!mimeOut)return false;
   *imageOut=nullptr;*sizeOut=0;*mimeOut="image/jpeg";
-  File f=SD.open(trackPath,FILE_READ);if(!f)return false;
-  uint8_t hdr[10];if(f.read(hdr,10)!=10||memcmp(hdr,"ID3",3)!=0){f.close();return false;}
-  uint8_t ver=hdr[3];if(ver<3||ver>4){f.close();return false;}
-  uint32_t tagSize=readId3SyncSafe(hdr+6);if(tagSize<10||tagSize>2U*1024U*1024U){f.close();return false;}
+  File f=SD.open(trackPath,FILE_READ);
+  if(!f)return false;
+
+  uint8_t hdr[10];
+  if(f.read(hdr,sizeof(hdr))!=(int)sizeof(hdr)||memcmp(hdr,"ID3",3)!=0){f.close();return false;}
+  const uint8_t version=hdr[3],tagFlags=hdr[5];
+  if(version<3||version>4||(tagFlags&0x80)){f.close();return false;} // unsupported tag-level unsynchronisation
+  const uint32_t tagSize=readId3SyncSafe(hdr+6);
+  if(tagSize<10||tagSize>2U*1024U*1024U||10ULL+tagSize>f.size()){f.close();return false;}
+
   uint32_t offset=10,limit=10+tagSize;
-  while(offset+10<=limit && f.seek(offset))
+  if(tagFlags&0x40)
   {
-    uint8_t fh[10];if(f.read(fh,10)!=10)break;
+    uint8_t ext[4];
+    if(f.read(ext,4)!=4){f.close();return false;}
+    const uint32_t extSize=(version==4)?readId3SyncSafe(ext):readId3BigEndian(ext);
+    offset=(version==4)?10+extSize:14+extSize;
+    if(offset>limit){f.close();return false;}
+  }
+
+  while(offset+10<=limit&&f.seek(offset))
+  {
+    uint8_t fh[10];
+    if(f.read(fh,sizeof(fh))!=(int)sizeof(fh))break;
     if(fh[0]==0)break;
-    uint32_t frameSize=(ver==4)?readId3SyncSafe(fh+4):((uint32_t)fh[4]<<24)|((uint32_t)fh[5]<<16)|((uint32_t)fh[6]<<8)|fh[7];
+    const uint32_t frameSize=(version==4)?readId3SyncSafe(fh+4):readId3BigEndian(fh+4);
     if(frameSize==0||frameSize>limit-offset-10)break;
-    bool apic=memcmp(fh,"APIC",4)==0;
-    if(!apic){offset+=10+frameSize;continue;}
-    if(frameSize>196608U){offset+=10+frameSize;continue;}
-    uint8_t* payload=(uint8_t*)malloc(frameSize);if(!payload)break;
-    if(f.read(payload,frameSize)!=frameSize){free(payload);break;}
-    size_t i=0;uint8_t enc=payload[i++];
-    if(enc!=0&&enc!=3){free(payload);offset+=10+frameSize;continue;}
+    const bool apic=memcmp(fh,"APIC",4)==0;
+    // Compressed, encrypted, grouped or frame-unsynchronised APIC payloads
+    // are skipped rather than interpreted as raw image bytes.
+    if(!apic||(fh[8]!=0)||(fh[9]!=0)||frameSize>196608U){offset+=10+frameSize;continue;}
+
+    uint8_t* payload=(uint8_t*)malloc(frameSize);
+    if(!payload)break;
+    if(f.read(payload,frameSize)!=(int)frameSize){free(payload);break;}
+    size_t i=0;
+    const uint8_t encoding=payload[i++];
+    if(encoding!=0&&encoding!=3){free(payload);offset+=10+frameSize;continue;}
+    const size_t mimeStart=i;
     while(i<frameSize&&payload[i]!=0)++i;
-    if(i>=frameSize){free(payload);offset+=10+frameSize;continue;}
+    if(i==mimeStart||i>=frameSize){free(payload);offset+=10+frameSize;continue;}
     ++i; // MIME terminator
     if(i>=frameSize){free(payload);offset+=10+frameSize;continue;}
     ++i; // picture type
-    while(i<frameSize&&payload[i]!=0)++i; // description terminator
+    while(i<frameSize&&payload[i]!=0)++i;
     if(i>=frameSize){free(payload);offset+=10+frameSize;continue;}
-    ++i;
-    size_t imageBytes=frameSize-i;
-    if(imageBytes<16){free(payload);offset+=10+frameSize;continue;}
-    uint8_t* image=(uint8_t*)malloc(imageBytes);
-    if(!image){free(payload);break;}
-    memcpy(image,payload+i,imageBytes);
-    bool png=imageBytes>=8&&image[0]==0x89&&image[1]=='P'&&image[2]=='N'&&image[3]=='G';
-    free(payload);f.close();*imageOut=image;*sizeOut=imageBytes;*mimeOut=png?"image/png":"image/jpeg";return true;
+    ++i; // description terminator (Latin-1/UTF-8 encodings only)
+    const size_t imageBytes=frameSize-i;
+    const char* detectedMime=nullptr;
+    if(imageBytes<16||!detectCoverMime(payload+i,imageBytes,&detectedMime))
+    {free(payload);offset+=10+frameSize;continue;}
+
+    memmove(payload,payload+i,imageBytes);
+    *imageOut=payload;*sizeOut=imageBytes;*mimeOut=detectedMime;
+    f.close();
+    return true;
   }
-  f.close();return false;
+  f.close();
+  return false;
 }
 
 void handleCoverArt()
 {
   if(!currentTrack.length()){webServer.send(404,"text/plain","No track");return;}
-  String base=currentTrack;int dot=base.lastIndexOf('.');if(dot>base.lastIndexOf('/'))base=base.substring(0,dot);
+  String base=currentTrack;
+  const int dot=base.lastIndexOf('.');
+  if(dot>base.lastIndexOf('/'))base=base.substring(0,dot);
+
   const char* exts[]={".jpg",".jpeg",".png"};
-  uint8_t* imageData=nullptr;size_t imageSize=0;const char* mime="image/jpeg";
-  if(sdMutex && xSemaphoreTake(sdMutex,pdMS_TO_TICKS(250))!=pdTRUE){webServer.send(503,"text/plain","SD busy");return;}
-  for(uint8_t i=0;i<3;i++){String path=base+exts[i];if(!SD.exists(path))continue;File f=SD.open(path,FILE_READ);if(!f||f.isDirectory()){if(f)f.close();continue;}size_t sz=f.size();if(sz==0||sz>196608){f.close();continue;}uint8_t* buf=(uint8_t*)malloc(sz);if(!buf){f.close();continue;}size_t got=f.read(buf,sz);f.close();if(got==sz){imageData=buf;imageSize=sz;mime=(i==2)?"image/png":"image/jpeg";break;}free(buf);}
-  if(!imageData)
+  uint8_t* imageData=nullptr;
+  size_t imageSize=0;
+  const char* mime="image/jpeg";
+
+  if(sdMutex&&xSemaphoreTake(sdMutex,pdMS_TO_TICKS(250))!=pdTRUE)
+  {webServer.send(503,"text/plain","SD busy");return;}
+
+  // A valid sidecar image takes priority over embedded ID3 artwork.
+  for(uint8_t i=0;i<3;i++)
   {
-    // If there is no matching sidecar image, fall back to embedded ID3 album art.
-    if(!readEmbeddedMp3Cover(currentTrack,&imageData,&imageSize,&mime))
-    { if(sdMutex)xSemaphoreGive(sdMutex); webServer.send(404,"text/plain","No cover art");return; }
+    const String imagePath=base+exts[i];
+    if(!SD.exists(imagePath))continue;
+    File f=SD.open(imagePath,FILE_READ);
+    if(!f||f.isDirectory()){if(f)f.close();continue;}
+    const size_t sz=f.size();
+    if(sz==0||sz>196608U){f.close();continue;}
+    uint8_t* buf=(uint8_t*)malloc(sz);
+    if(!buf){f.close();continue;}
+    const size_t got=f.read(buf,sz);
+    f.close();
+    const char* detectedMime=nullptr;
+    if(got==sz&&detectCoverMime(buf,sz,&detectedMime))
+    {imageData=buf;imageSize=sz;mime=detectedMime;break;}
+    free(buf);
+  }
+
+  if(!imageData&&!readEmbeddedMp3Cover(currentTrack,&imageData,&imageSize,&mime))
+  {
+    if(sdMutex)xSemaphoreGive(sdMutex);
+    webServer.send(404,"text/plain","No valid cover art");
+    return;
   }
   if(sdMutex)xSemaphoreGive(sdMutex);
-  webServer.sendHeader("Cache-Control","public, max-age=3600");webServer.setContentLength(imageSize);webServer.send(200,mime,"");webServer.sendContent((const char*)imageData,imageSize);free(imageData);
+
+  webServer.sendHeader("Cache-Control","public, max-age=3600");
+  webServer.setContentLength(imageSize);
+  webServer.send(200,mime,"");
+  webServer.sendContent((const char*)imageData,imageSize);
+  free(imageData);
 }
 void handleCoverArtLocked(){handleCoverArt();}
 
