@@ -42,6 +42,8 @@ struct AudioCommand
 #include <SPI.h>
 #include <SD.h>
 #include <TFT_eSPI.h>
+#include <esp_wifi.h>
+#include <ctype.h>
 
 #include <Wire.h>
 #include <RTClib.h>
@@ -221,6 +223,41 @@ const char* AP_SSID = "ESP32-IMAGE-TEST";
 const char* AP_PASS = "12345678";
 
 WebServer webServer(80);
+
+String wifiSsid="ESP32-IMAGE-TEST",wifiPassword="12345678";
+Preferences securityPrefs;
+String adminMacs[12],whiteMacs[24],blackMacs[24];uint8_t adminCount=0,whiteCount=0,blackCount=0;
+String adminPassword="0000",adminSessionToken;bool whiteFilterEnabled=false,blackFilterEnabled=false;
+uint32_t adminSessionUntil=0,wifiRestartAt=0;bool wifiRestartPending=false;
+volatile bool publicResetRequested=false;
+struct PendingApStation{uint8_t mac[6];uint16_t aid;};QueueHandle_t apStationQueue=nullptr;
+String normMac(String m){m.trim();m.toUpperCase();m.replace("-",":");if(m.length()!=17)return "";for(int i=0;i<17;i++){if(i%3==2){if(m[i]!=':')return "";}else if(!isxdigit((unsigned char)m[i]))return "";}return m;}
+String macText(const uint8_t*m){char b[18];snprintf(b,sizeof(b),"%02X:%02X:%02X:%02X:%02X:%02X",m[0],m[1],m[2],m[3],m[4],m[5]);return String(b);}
+bool hasMac(String m,String*a,uint8_t n){for(int i=0;i<n;i++)if(a[i]==m)return true;return false;}
+bool isAdmin(String m){return hasMac(m,adminMacs,adminCount);}
+void removeMac(String m,String*a,uint8_t&n){for(int i=0;i<n;)if(a[i]==m){for(int j=i;j<n-1;j++)a[j]=a[j+1];a[--n]="";}else i++;}
+void parseMacs(String raw,String*a,uint8_t&n,uint8_t mx){n=0;while(raw.length()&&n<mx){int p=raw.indexOf(',');String m=normMac(p<0?raw:raw.substring(0,p));if(p<0)raw="";else raw.remove(0,p+1);if(m.length()&&!hasMac(m,a,n))a[n++]=m;}}
+bool saveSec(){if(!securityPrefs.begin("padhsec",false))return false;String a,w,b;for(int i=0;i<adminCount;i++){if(i)a+=",";a+=adminMacs[i];}for(int i=0;i<whiteCount;i++){if(i)w+=",";w+=whiteMacs[i];}for(int i=0;i<blackCount;i++){if(i)b+=",";b+=blackMacs[i];}bool ok=true;ok=securityPrefs.putString("admins",a)>0&&ok;ok=securityPrefs.putString("white",w)>0&&ok;ok=securityPrefs.putString("black",b)>0&&ok;ok=securityPrefs.putString("adminpw",adminPassword)>0&&ok;securityPrefs.putBool("whiteOn",whiteFilterEnabled);securityPrefs.putBool("blackOn",blackFilterEnabled);ok=securityPrefs.putString("ssid",wifiSsid)>0&&ok;ok=securityPrefs.putString("wifipw",wifiPassword)>0&&ok;securityPrefs.end();return ok;}
+void loadSec(){if(!securityPrefs.begin("padhsec",true))return;parseMacs(securityPrefs.getString("admins",""),adminMacs,adminCount,12);parseMacs(securityPrefs.getString("white",""),whiteMacs,whiteCount,24);parseMacs(securityPrefs.getString("black",""),blackMacs,blackCount,24);adminPassword=securityPrefs.getString("adminpw","0000");if(adminPassword.length()<4||adminPassword.length()>32)adminPassword="0000";whiteFilterEnabled=securityPrefs.getBool("whiteOn",false);blackFilterEnabled=securityPrefs.getBool("blackOn",false);wifiSsid=securityPrefs.getString("ssid",wifiSsid);wifiPassword=securityPrefs.getString("wifipw",wifiPassword);securityPrefs.end();if(whiteFilterEnabled&&blackFilterEnabled)blackFilterEnabled=false;for(int i=0;i<adminCount;i++){removeMac(adminMacs[i],whiteMacs,whiteCount);removeMac(adminMacs[i],blackMacs,blackCount);}}
+bool adminOK(){return webServer.hasHeader("X-Admin-Token")&&webServer.header("X-Admin-Token")==adminSessionToken&&adminSessionToken.length()&&(int32_t)(adminSessionUntil-millis())>0;}
+bool needAdmin(){if(adminOK()){adminSessionUntil=millis()+1800000UL;return true;}webServer.send(401,"application/json","{\"ok\":false,\"error\":\"admin_required\"}");return false;}
+void secLog(const char*e,String d=""){Serial.printf("[SECURITY] %s %s\n",e,d.c_str());}
+void secLogin(){String m=normMac(webServer.arg("mac")),p=webServer.arg("password");if(!isAdmin(m)||p!=adminPassword){secLog("LOGIN_FAILED",m);webServer.send(403,"application/json","{\"ok\":false}");return;}char t[17];snprintf(t,sizeof(t),"%08lX%08lX",(unsigned long)esp_random(),(unsigned long)esp_random());adminSessionToken=t;adminSessionUntil=millis()+1800000UL;webServer.send(200,"application/json","{\"ok\":true,\"token\":\""+adminSessionToken+"\"}");}
+void secEnroll(){String m=normMac(webServer.arg("mac")),p=webServer.arg("password");if(!m.length()||p!=adminPassword){webServer.send(400,"application/json","{\"ok\":false}");return;}if(adminCount){if(!needAdmin())return;if(!isAdmin(m)){if(adminCount>=12){webServer.send(507,"application/json","{}");return;}adminMacs[adminCount++]=m;}}else{adminMacs[adminCount++]=m;secLog("FIRST_ADMIN_ENROLLED",m);}removeMac(m,whiteMacs,whiteCount);removeMac(m,blackMacs,blackCount);if(!saveSec()){removeMac(m,adminMacs,adminCount);webServer.send(500,"application/json","{\"ok\":false}");return;}if(adminCount==1&&!adminSessionToken.length())secLogin();else webServer.send(200,"application/json","{\"ok\":true}");}
+void secPassword(){if(!needAdmin())return;String a=webServer.arg("current"),b=webServer.arg("next");if(a!=adminPassword||b.length()<4||b.length()>32||b!=webServer.arg("repeat")){webServer.send(400,"application/json","{\"ok\":false}");return;}String old=adminPassword;adminPassword=b;if(!saveSec()){adminPassword=old;webServer.send(500,"application/json","{\"ok\":false}");return;}webServer.send(200,"application/json","{\"ok\":true}");}
+void secAdminDelete(){if(!needAdmin())return;String m=normMac(webServer.arg("mac"));if(!isAdmin(m)||adminCount<=1){webServer.send(409,"application/json","{\"ok\":false,\"error\":\"last_admin_protected\"}");return;}removeMac(m,adminMacs,adminCount);if(!saveSec()){webServer.send(500,"application/json","{\"ok\":false}");return;}webServer.send(200,"application/json","{\"ok\":true}");}
+void secList(){if(!needAdmin())return;String j="{\"ssid\":\""+wifiSsid+"\",\"admins\":[";for(int i=0;i<adminCount;i++){if(i)j+=",";j+="\""+adminMacs[i]+"\"";}j+="],\"white\":[";for(int i=0;i<whiteCount;i++){if(i)j+=",";j+="\""+whiteMacs[i]+"\"";}j+="],\"black\":[";for(int i=0;i<blackCount;i++){if(i)j+=",";j+="\""+blackMacs[i]+"\"";}j+="],\"whiteOn\":"+String(whiteFilterEnabled?"true":"false")+",\"blackOn\":"+String(blackFilterEnabled?"true":"false")+"}";webServer.send(200,"application/json",j);}
+bool secAllowed(String m){return isAdmin(m)||(!whiteFilterEnabled&&!blackFilterEnabled)||(whiteFilterEnabled&&hasMac(m,whiteMacs,whiteCount))||(blackFilterEnabled&&!hasMac(m,blackMacs,blackCount));}
+void secEnforceConnected(){if(whiteFilterEnabled||blackFilterEnabled){esp_err_t e=esp_wifi_deauth_sta(0);if(e!=ESP_OK)Serial.printf("[SECURITY] deauth all failed: %d\n",(int)e);}}
+void secMac(){if(!needAdmin())return;String m=normMac(webServer.arg("mac")),l=webServer.arg("list"),a=webServer.arg("action");if(!m.length()||(l!="white"&&l!="black")||isAdmin(m)){webServer.send(400,"application/json","{\"ok\":false}");return;}String*arr=l=="white"?whiteMacs:blackMacs;uint8_t&n=l=="white"?whiteCount:blackCount;if(a=="remove")removeMac(m,arr,n);else if(a=="add"&&n<24){if(!hasMac(m,arr,n))arr[n++]=m;if(l=="white")removeMac(m,blackMacs,blackCount);else removeMac(m,whiteMacs,whiteCount);}else{webServer.send(409,"application/json","{\"ok\":false}");return;}if(!saveSec()){webServer.send(500,"application/json","{\"ok\":false}");return;}secEnforceConnected();webServer.send(200,"application/json","{\"ok\":true}");}
+void secFilter(){if(!needAdmin())return;String m=webServer.arg("mode");bool on=webServer.arg("enabled")=="1";if(m=="white"){if(on&&!whiteCount){webServer.send(409,"application/json","{\"ok\":false,\"error\":\"empty_whitelist\"}");return;}whiteFilterEnabled=on;if(on)blackFilterEnabled=false;}else if(m=="black"){blackFilterEnabled=on;if(on)whiteFilterEnabled=false;}else{webServer.send(400,"application/json","{}");return;}if(!saveSec()){webServer.send(500,"application/json","{\"ok\":false}");return;}secEnforceConnected();webServer.send(200,"application/json","{\"ok\":true}");}
+void secPublicReset(){if(!needAdmin())return;if(publicResetRequested||physicalConfirmKind){webServer.send(409,"application/json","{\"ok\":false}");return;}publicResetRequested=true;webServer.send(202,"application/json","{\"ok\":true,\"physical_confirmation_required\":true}");}
+void secWifi(){if(!needAdmin())return;String n=webServer.arg("ssid"),p=webServer.arg("password");if(!n.length()||n.length()>32||p.length()<8||p.length()>63){webServer.send(400,"application/json","{\"ok\":false}");return;}String os=wifiSsid,op=wifiPassword;wifiSsid=n;wifiPassword=p;if(!saveSec()){wifiSsid=os;wifiPassword=op;webServer.send(500,"application/json","{\"ok\":false}");return;}wifiRestartPending=true;wifiRestartAt=millis()+1300;webServer.send(200,"application/json","{\"ok\":true}");}
+void secStations(){if(!needAdmin())return;wifi_sta_list_t st={};if(esp_wifi_ap_get_sta_list(&st)!=ESP_OK){webServer.send(500,"application/json","{\"stations\":[]}");return;}String j="{\"stations\":[";for(int i=0;i<st.num;i++){if(i)j+=",";String m=macText(st.sta[i].mac);j+="{\"mac\":\""+m+"\",\"ip\":\"\",\"admin\":"+String(isAdmin(m)?"true":"false")+"}";}j+="]}";webServer.send(200,"application/json",j);}
+void secEvent(WiFiEvent_t e,WiFiEventInfo_t i){if(e==ARDUINO_EVENT_WIFI_AP_STACONNECTED&&apStationQueue){PendingApStation p={};memcpy(p.mac,i.wifi_ap_staconnected.mac,6);p.aid=i.wifi_ap_staconnected.aid;xQueueSend(apStationQueue,&p,0);}}
+void secProcess(){if(!apStationQueue)return;PendingApStation p;while(xQueueReceive(apStationQueue,&p,0)==pdTRUE){String m=macText(p.mac);if(!secAllowed(m)){esp_wifi_deauth_sta(p.aid);secLog("STATION_BLOCKED",m);}}}
+void secWifiRestart(){if(!wifiRestartPending||(int32_t)(millis()-wifiRestartAt)<0)return;wifiRestartPending=false;adminSessionToken="";WiFi.softAPdisconnect(true);vTaskDelay(pdMS_TO_TICKS(250));bool ok=WiFi.softAP(wifiSsid.c_str(),wifiPassword.c_str(),6,false,4);Serial.printf("[WIFI] Restart %s SSID=%s\n",ok?"OK":"FAILED",wifiSsid.c_str());}
+
 
 // ============================================================
 // SD CARD - existing tested wiring
@@ -1647,6 +1684,7 @@ select{border-color:#c9bea4!important;color-scheme:light}
   <section id="settings" class="pg">
     <article class="card" id="settingsLockCard"><h2>قفل تنظیمات</h2><label class="lock-setting-label"><input id="settingsLock" type="checkbox"> برای جلوگیری از لمس یا تغییر ناخواسته، این گزینه را فعال کنید تا تمام تنظیمات این صفحه غیرفعال شوند.</label></article>
     <article class="card"><h2>اطلاعات دستگاه</h2><dl id="sinfo" class="sys"></dl></article>
+<article class="card"><h2>مدیریت شبکه و امنیت</h2><p class="note">امکانات عادی دستگاه عمومی است؛ این بخش فقط برای مدیران است. رمز اولیه مدیران 0000 است.</p><div class="field"><label>MAC دستگاه مدیر</label><input id="secMacSelf" maxlength="17" placeholder="AA:BB:CC:DD:EE:FF"></div><div class="field"><label>رمز مشترک مدیران</label><input id="secPwLogin" type="password"></div><button id="secLogin" type="button">ثبت اولین مدیر / ورود</button><div id="secPanel" hidden><h3>تغییر Wi-Fi</h3><input id="secSSID" maxlength="32" placeholder="نام شبکه"><input id="secWifiPw" type="password" maxlength="63" placeholder="رمز جدید"><button id="secSaveWifi" type="button">ذخیره شبکه</button><h3>دستگاه‌های متصل</h3><div id="secConnected" class="list"></div><h3>فیلترها</h3><label><input id="secWhite" type="checkbox"> Whitelist</label><label><input id="secBlack" type="checkbox"> Blacklist</label><div id="secLists"></div><h3>مدیران</h3><div id="secAdmins"></div><input id="secAddMac" maxlength="17" placeholder="MAC مدیر جدید"><button id="secAdd" type="button">افزودن مدیر</button><h3>بازگردانی به حالت عمومی</h3><p class="note">تأیید نهایی روی نمایشگر خود دستگاه انجام می‌شود.</p><button id="secPublicReset" type="button">درخواست بازگردانی عمومی</button><h3>تغییر رمز مدیران</h3><input id="secOld" type="password" placeholder="رمز فعلی"><input id="secNew" type="password" placeholder="رمز جدید"><input id="secAgain" type="password" placeholder="تکرار رمز"><button id="secChange" type="button">تغییر رمز مشترک</button></div></article>
      <article class="card"><h2>نام‌گذاری ۸ رله</h2><form id="relaynames" class="formrow"><div class="field"><label>نام رله ۱</label><input name="relayName0" maxlength="32" required></div><div class="field"><label>نام رله ۲</label><input name="relayName1" maxlength="32" required></div><div class="field"><label>نام رله ۳</label><input name="relayName2" maxlength="32" required></div><div class="field"><label>نام رله ۴</label><input name="relayName3" maxlength="32" required></div><div class="field"><label>نام رله ۵</label><input name="relayName4" maxlength="32" required></div><div class="field"><label>نام رله ۶</label><input name="relayName5" maxlength="32" required></div><div class="field"><label>نام رله ۷</label><input name="relayName6" maxlength="32" required></div><div class="field"><label>نام رله ۸</label><input name="relayName7" maxlength="32" required></div><button class="primary" type="submit">ذخیره نام رله‌ها</button></form><p class="note">PCF8574 با آدرس 0x20، باس مستقل GPIO16 و GPIO17، خروجی active-low.</p></article>
     <article class="card"><h2>تنظیمات نمایشگر</h2><p class="note">ذخیره در حافظه داخلی ESP32؛ خاموشی بر اساس آخرین حرکت معتبر جوی‌استیک است.</p>
 <div class="formrow">
@@ -1795,6 +1833,17 @@ function applySettingsLock(){const section=$('#settings'),toggle=$('#settingsLoc
 ['seekEnable','volumeEnable','relayEnable','eqLock'].forEach(id=>{const el=$('#'+id);if(el){const saved=localStorage.getItem('padhanis_'+id);if(saved!==null)el.checked=saved==='1';el.addEventListener('change',()=>{localStorage.setItem('padhanis_'+id,el.checked?'1':'0');applySectionLocks();});}});
 function route(){page=(location.hash||'#home').slice(1);if(!$('#'+page))page='home';$$('.pg').forEach(s=>s.classList.toggle('on',s.id===page));$$('#tabs a').forEach(a=>{const on=a.getAttribute('href')==='#'+page;a.classList.toggle('on',on);if(on)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});const names={home:'داشبورد',player:'پخش موسیقی',alarms:'زنگ‌ها و برنامه‌ها',files:'مدیریت کارت حافظه',today:'برنامه امروز',settings:'تنظیمات'};$('#pagetitle').textContent=names[page]||names.home;if(page==='home'){loadRelayNames()}else if(page==='alarms'){loadAlarms();loadAlarmFiles();loadTime();loadRelayNames()}else if(page==='player'){loadFiles()}else if(page==='files')loadFiles();else if(page==='today')renderToday();else if(page==='settings'){renderSettings();loadRelayNames();loadJoyMap();loadDisplaySettings();loadJoySensitivity();loadTheme();loadDeviceColors()}}
 addEventListener('hashchange',route);document.addEventListener('visibilitychange',()=>{if(!document.hidden)status()});setInterval(()=>{if(!busy&&!document.hidden)status()},4000);setInterval(()=>{if(!busy&&!document.hidden&&tmOK!==false)loadTime()},30000);(async()=>{await status();await loadTime();await loadTheme();route()})();
+
+async function secCall(path,obj){const opt={method:obj?'POST':'GET',headers:{'X-Admin-Token':localStorage.getItem('padh_admin_token')||''}};if(obj){opt.headers['Content-Type']='application/x-www-form-urlencoded';opt.body=new URLSearchParams(obj)}return fetch(path,opt)}
+async function secRefresh(){if(!localStorage.getItem('padh_admin_token')){$('#secPanel').hidden=true;return}try{let r=await secCall('/api/security/list');if(!r.ok)throw Error();let d=await r.json();$('#secPanel').hidden=false;$('#secSSID').value=d.ssid||'';$('#secWhite').checked=!!d.whiteOn;$('#secBlack').checked=!!d.blackOn;$('#secLists').replaceChildren();for(const [kind,arr] of [['white',d.white],['black',d.black]]){let box=h('div',{class:'item'},h('b',{},kind==='white'?'Whitelist':'Blacklist'));arr.forEach(mac=>box.append(h('span',{},mac),h('button',{type:'button',onclick:async()=>{await secCall('/api/security/mac',{mac,list:kind,action:'remove'});secRefresh()}},'حذف')));$('#secLists').append(box)}$('#secAdmins').replaceChildren();d.admins.forEach(mac=>$('#secAdmins').append(h('div',{class:'item'},mac,h('button',{type:'button',onclick:async()=>{await secCall('/api/security/admin/delete',{mac});secRefresh()}},'حذف مدیر'))));r=await secCall('/api/security/stations');if(r.ok){d=await r.json();$('#secConnected').replaceChildren();d.stations.forEach(x=>{let m=h('details',{},h('summary',{},'⋮'),h('button',{type:'button',onclick:async()=>{await secCall('/api/security/mac',{mac:x.mac,list:'white',action:'add'});secRefresh()}},'افزودن به سفید'),h('button',{type:'button',onclick:async()=>{await secCall('/api/security/mac',{mac:x.mac,list:'black',action:'add'});secRefresh()}},'افزودن به سیاه'));$('#secConnected').append(h('div',{class:'item'},x.mac+(x.admin?' · مدیر':''),m))})}}catch(e){localStorage.removeItem('padh_admin_token');$('#secPanel').hidden=true}}
+$('#secLogin')?.addEventListener('click',async()=>{const mac=$('#secMacSelf').value,pw=$('#secPwLogin').value;try{let r=await secCall('/api/security/enroll',{mac,password:pw});if(!r.ok)r=await secCall('/api/security/login',{mac,password:pw});if(!r.ok)throw Error();let d=await r.json();if(!d.token){r=await secCall('/api/security/login',{mac,password:pw});if(!r.ok)throw Error();d=await r.json()}localStorage.setItem('padh_admin_token',d.token);secRefresh()}catch(e){toast('ورود یا ثبت مدیر ناموفق بود',true)}});
+$('#secSaveWifi')?.addEventListener('click',async()=>{try{let r=await secCall('/api/security/wifi',{ssid:$('#secSSID').value,password:$('#secWifiPw').value});if(!r.ok)throw Error();toast('شبکه ذخیره شد؛ اتصال مجدداً راه‌اندازی می‌شود')}catch(e){toast('ذخیره Wi-Fi ناموفق بود',true)}});
+$('#secAdd')?.addEventListener('click',async()=>{try{let r=await secCall('/api/security/enroll',{mac:$('#secAddMac').value,password:$('#secPwLogin').value});if(!r.ok)throw Error();$('#secAddMac').value='';secRefresh()}catch(e){toast('افزودن مدیر ناموفق بود',true)}});
+$('#secWhite')?.addEventListener('change',async e=>{try{let r=await secCall('/api/security/filter',{mode:'white',enabled:e.target.checked?'1':'0'});if(!r.ok)throw Error();$('#secBlack').checked=false;secRefresh()}catch(x){e.target.checked=false;toast('فعال‌سازی Whitelist ناموفق بود',true)}});
+$('#secBlack')?.addEventListener('change',async e=>{try{let r=await secCall('/api/security/filter',{mode:'black',enabled:e.target.checked?'1':'0'});if(!r.ok)throw Error();$('#secWhite').checked=false;secRefresh()}catch(x){e.target.checked=false;toast('فعال‌سازی Blacklist ناموفق بود',true)}});
+$('#secPublicReset')?.addEventListener('click',async()=>{if(!confirm('همه مدیران و فهرست‌های MAC پاک شوند؟ تأیید نهایی روی TFT انجام می‌شود.'))return;try{let r=await secCall('/api/security/public-reset',{});if(!r.ok)throw Error();toast('روی نمایشگر دستگاه تأیید کنید')}catch(e){toast('درخواست بازگردانی ناموفق بود',true)}});
+$('#secChange')?.addEventListener('click',async()=>{try{let n=$('#secNew').value,r=await secCall('/api/security/password',{current:$('#secOld').value,next:n,repeat:$('#secAgain').value});if(!r.ok)throw Error();$('#secPwLogin').value=n;$('#secOld').value=$('#secNew').value=$('#secAgain').value='';toast('رمز مشترک تغییر کرد')}catch(e){toast('تغییر رمز ناموفق بود',true)}});
+if(localStorage.getItem('padh_admin_token'))secRefresh();
 </script>
 </body>
 </html>
@@ -3166,6 +3215,17 @@ void setupWebServer()
   webServer.on("/speed", HTTP_GET, handlePlaybackSpeed);
   webServer.on("/relay/manual", HTTP_GET, handleManualRelay);
   webServer.on("/api/status", HTTP_GET, handleApiStatus);
+  webServer.on("/api/security/login",HTTP_POST,secLogin);
+  webServer.on("/api/security/enroll",HTTP_POST,secEnroll);
+  webServer.on("/api/security/password",HTTP_POST,secPassword);
+  webServer.on("/api/security/admin/delete",HTTP_POST,secAdminDelete);
+  webServer.on("/api/security/list",HTTP_GET,secList);
+  webServer.on("/api/security/mac",HTTP_POST,secMac);
+  webServer.on("/api/security/filter",HTTP_POST,secFilter);
+  webServer.on("/api/security/wifi",HTTP_POST,secWifi);
+  webServer.on("/api/security/public-reset",HTTP_POST,secPublicReset);
+  webServer.on("/api/security/stations",HTTP_GET,secStations);
+  const char* securityHeaders[]={"X-Admin-Token"};webServer.collectHeaders(securityHeaders,1);
   webServer.on("/api/joystick", HTTP_GET, handleApiJoystick);
   webServer.on("/api/joystick", HTTP_POST, handleApiJoystick);
   webServer.on("/api/joystick-sensitivity", HTTP_GET, handleApiJoySensitivity);
@@ -3597,7 +3657,8 @@ static void drawPhysicalMenu(bool force=false) {
       for(int i=0;i<5;i++)drawPhysicalMenuRow(i);
     } else if(physicalMenuPage==MENU_CONFIRM) {
       tft.setTextColor(TFT_WHITE,TFT_BLACK);tft.setTextSize(1);
-      if(physicalConfirmKind==2){tft.setCursor(TFT_UI_X+8,58);tft.print("Factory reset requested");tft.setCursor(TFT_UI_X+8,78);tft.print("Settings and alarm schedules reset.");tft.setCursor(TFT_UI_X+8,98);tft.print("Music files will be kept.");}
+      if(physicalConfirmKind==3){tft.setCursor(TFT_UI_X+8,50);tft.print("Make device PUBLIC?");tft.setCursor(TFT_UI_X+8,70);tft.print("Admins and MAC lists erased.");tft.setCursor(TFT_UI_X+8,90);tft.print("Wi-Fi credentials are kept.");}
+      else if(physicalConfirmKind==2){tft.setCursor(TFT_UI_X+8,58);tft.print("Factory reset requested");tft.setCursor(TFT_UI_X+8,78);tft.print("Settings and alarm schedules reset.");tft.setCursor(TFT_UI_X+8,98);tft.print("Music files will be kept.");}
       else {tft.setCursor(TFT_UI_X+8,58);tft.print("Volume above 100% can damage");tft.setCursor(TFT_UI_X+8,76);tft.print("the speaker. Continue carefully.");}
       const int by=145,bw=92,bh=34,gap=12,left=TFT_UI_X+(TFT_UI_W-(bw*2+gap))/2;
       uint16_t yesBg=physicalMenuSelection==0?TFT_DARKGREEN:TFT_DARKGREY;
@@ -3608,8 +3669,8 @@ static void drawPhysicalMenu(bool force=false) {
       tft.setTextColor(TFT_WHITE,noBg);tft.setCursor(left+bw+gap+34,by+13);tft.print("NO");
       tft.setTextColor(TFT_LIGHTGREY,TFT_BLACK);tft.setCursor(TFT_UI_X+8,TFT_UI_H-25);tft.print("ARROWS: SELECT   CLICK: CONFIRM");
     } else {
-      tft.setTextColor(TFT_WHITE,TFT_BLACK);tft.setCursor(TFT_UI_X+8,48);tft.print("Wi-Fi: ");tft.println(AP_SSID);
-      tft.setCursor(TFT_UI_X+8,70);tft.print("Password: ");tft.println(AP_PASS);
+      tft.setTextColor(TFT_WHITE,TFT_BLACK);tft.setCursor(TFT_UI_X+8,48);tft.print("Wi-Fi: ");tft.println(wifiSsid);
+      tft.setCursor(TFT_UI_X+8,70);tft.print("Password: ");tft.println(wifiPassword);
       tft.setCursor(TFT_UI_X+8,92);tft.print("AP: ");tft.println(WiFi.getMode()==WIFI_AP?"ON":"OFF");
       tft.setCursor(TFT_UI_X+8,110);tft.print("IP: ");
       if(WiFi.getMode()==WIFI_AP && WiFi.softAPIP()!=IPAddress(0,0,0,0))tft.println(WiFi.softAPIP());else tft.println("Unavailable");
@@ -3665,7 +3726,9 @@ static void physicalMenuSelect(){
     if(yes){
       if(kind==1){highVolumeConfirmed=true;requestPhysicalVolume(target);}
       else if(kind==2){if(!performFactoryReset()){factoryResetPending=false;Serial.println("[RESET] Factory reset failed; SD may be busy");}}
+      else if(kind==3){adminCount=whiteCount=blackCount=0;whiteFilterEnabled=false;blackFilterEnabled=false;adminPassword="0000";adminSessionToken="";bool saved=saveSec();publicResetRequested=false;secLog(saved?"PUBLIC_RESET_CONFIRMED":"PUBLIC_RESET_SAVE_FAILED");}
     }else if(kind==2)factoryResetPending=false;
+    else if(kind==3){publicResetRequested=false;secLog("PUBLIC_RESET_CANCELLED");}
     physicalMenuPage=MENU_CLOSED;physicalMenuFrameReady=false;tftMusicFrameReady=false;tftRelayFrameReady=false;musicUiRedrawPending=true;
   } else if(physicalMenuPage==MENU_HOME){
     if(physicalMenuSelection==0){physicalMenuPage=MENU_DISPLAY;physicalMenuSelection=0;}
@@ -3985,6 +4048,7 @@ void webTask(void* parameter)
   for(;;)
   {
     webServer.handleClient();
+    secProcess();secWifiRestart();
     vTaskDelay(pdMS_TO_TICKS(1));
   }
 }
@@ -3995,6 +4059,7 @@ void controlTask(void* parameter)
   {
     // Poll input and service the display first; neither waits for the SD mutex.
     processJoystick();
+    if(publicResetRequested&&physicalConfirmKind==0){physicalConfirmKind=3;physicalConfirmVolume=0;physicalConfirmStartedMs=millis();physicalMenuPage=MENU_CONFIRM;physicalMenuSelection=1;physicalMenuFrameReady=false;wakeTftDisplay();musicUiRedrawPending=true;}
     serviceTftUi();
 
     // Fallback HTTP servicing is deliberately after physical input.
@@ -4100,7 +4165,8 @@ void setup()
   WiFi.mode(WIFI_AP);
   WiFi.setSleep(false);
 
-  bool apStarted = WiFi.softAP(AP_SSID, AP_PASS, 6, false, 4);
+  loadSec();apStationQueue=xQueueCreate(12,sizeof(PendingApStation));WiFi.onEvent(secEvent);
+  bool apStarted = WiFi.softAP(wifiSsid.c_str(), wifiPassword.c_str(), 6, false, 4);
 
   if (apStarted)
   {
@@ -4113,7 +4179,7 @@ void setup()
     );
 
     Serial.println(
-      AP_SSID
+      wifiSsid
     );
 
     Serial.print(
