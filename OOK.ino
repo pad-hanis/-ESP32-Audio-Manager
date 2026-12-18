@@ -231,6 +231,7 @@ String adminMacs[12],adminNames[12],adminSurnames[12],whiteMacs[24],blackMacs[24
 String knownDeviceMacs[24],knownDeviceNames[24],knownDeviceTypes[24],knownDeviceRoles[24];uint16_t knownDevicePerms[24];uint8_t knownDeviceCount=0;
 static const uint16_t SEC_PERM_AUDIO=1U,SEC_PERM_FILE_READ=2U,SEC_PERM_FILE_MANAGE=4U,SEC_PERM_ALARMS=8U,SEC_PERM_RELAYS=16U,SEC_PERM_SETTINGS=32U,SEC_PERM_NETWORK=64U,SEC_PERM_ALL=127U,SEC_PERM_DEFAULT=31U;
 String jsonEscape(String s);
+void secLog(const char*e,String d); // Forward declaration: permission checks are defined before the logger.
 String adminPassword="0000",adminSessionToken,adminSessionMac;bool whiteFilterEnabled=false,blackFilterEnabled=false;
 uint32_t adminSessionUntil=0,wifiRestartAt=0;bool wifiRestartPending=false;
 volatile bool publicResetRequested=false;
