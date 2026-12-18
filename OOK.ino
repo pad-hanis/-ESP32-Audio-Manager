@@ -240,8 +240,71 @@ bool hasMac(String m,String*a,uint8_t n){for(int i=0;i<n;i++)if(a[i]==m)return t
 bool isAdmin(String m){return hasMac(m,adminMacs,adminCount);}
 void removeMac(String m,String*a,uint8_t&n){for(int i=0;i<n;)if(a[i]==m){for(int j=i;j<n-1;j++)a[j]=a[j+1];a[--n]="";}else i++;}
 void parseMacs(String raw,String*a,uint8_t&n,uint8_t mx){n=0;while(raw.length()&&n<mx){int p=raw.indexOf(',');String m=normMac(p<0?raw:raw.substring(0,p));if(p<0)raw="";else raw.remove(0,p+1);if(m.length()&&!hasMac(m,a,n))a[n++]=m;}}
-bool saveSec(){if(!securityPrefs.begin("padhsec",false))return false;String a,w,b;for(int i=0;i<adminCount;i++){if(i)a+=",";a+=adminMacs[i];}for(int i=0;i<whiteCount;i++){if(i)w+=",";w+=whiteMacs[i];}for(int i=0;i<blackCount;i++){if(i)b+=",";b+=blackMacs[i];}bool ok=true;ok=securityPrefs.putString("admins",a)>0&&ok;ok=securityPrefs.putString("white",w)>0&&ok;ok=securityPrefs.putString("black",b)>0&&ok;ok=securityPrefs.putString("adminpw",adminPassword)>0&&ok;securityPrefs.putBool("whiteOn",whiteFilterEnabled);securityPrefs.putBool("blackOn",blackFilterEnabled);ok=securityPrefs.putString("ssid",wifiSsid)>0&&ok;ok=securityPrefs.putString("wifipw",wifiPassword)>0&&ok;ok=securityPrefs.putUChar("kcount",knownDeviceCount)>0&&ok;for(int i=0;i<knownDeviceCount;i++){String k="dev"+String(i);ok=securityPrefs.putString(k+"mac",knownDeviceMacs[i])>0&&ok;ok=securityPrefs.putString(k+"name",knownDeviceNames[i])>0&&ok;ok=securityPrefs.putString(k+"type",knownDeviceTypes[i])>0&&ok;}securityPrefs.end();return ok;}
-void loadSec(){if(!securityPrefs.begin("padhsec",true))return;parseMacs(securityPrefs.getString("admins",""),adminMacs,adminCount,12);parseMacs(securityPrefs.getString("white",""),whiteMacs,whiteCount,24);parseMacs(securityPrefs.getString("black",""),blackMacs,blackCount,24);adminPassword=securityPrefs.getString("adminpw","0000");if(adminPassword.length()<4||adminPassword.length()>32)adminPassword="0000";whiteFilterEnabled=securityPrefs.getBool("whiteOn",false);blackFilterEnabled=securityPrefs.getBool("blackOn",false);wifiSsid=securityPrefs.getString("ssid",wifiSsid);wifiPassword=securityPrefs.getString("wifipw",wifiPassword);knownDeviceCount=min((uint8_t)24,securityPrefs.getUChar("kcount",0));for(int i=0;i<knownDeviceCount;i++){String k="dev"+String(i);knownDeviceMacs[i]=normMac(securityPrefs.getString(k+"mac",""));knownDeviceNames[i]=securityPrefs.getString(k+"name","");knownDeviceTypes[i]=securityPrefs.getString(k+"type","other");if(!knownDeviceMacs[i].length()){for(int j=i;j<knownDeviceCount-1;j++){knownDeviceMacs[j]=knownDeviceMacs[j+1];knownDeviceNames[j]=knownDeviceNames[j+1];knownDeviceTypes[j]=knownDeviceTypes[j+1];}knownDeviceCount--;i--;}}securityPrefs.end();if(whiteFilterEnabled&&blackFilterEnabled)blackFilterEnabled=false;for(int i=0;i<adminCount;i++){removeMac(adminMacs[i],whiteMacs,whiteCount);removeMac(adminMacs[i],blackMacs,blackCount);}}
+bool saveSec(){
+  if(!securityPrefs.begin("padhsec",false)) return false;
+  String a,w,b;
+  for(int i=0;i<adminCount;i++){if(i)a+=",";a+=adminMacs[i];}
+  for(int i=0;i<whiteCount;i++){if(i)w+=",";w+=whiteMacs[i];}
+  for(int i=0;i<blackCount;i++){if(i)b+=",";b+=blackMacs[i];}
+  bool ok=true;
+  ok=securityPrefs.putString("admins",a)>0&&ok;
+  ok=securityPrefs.putString("white",w)>0&&ok;
+  ok=securityPrefs.putString("black",b)>0&&ok;
+  ok=securityPrefs.putString("adminpw",adminPassword)>0&&ok;
+  securityPrefs.putBool("whiteOn",whiteFilterEnabled);
+  securityPrefs.putBool("blackOn",blackFilterEnabled);
+  ok=securityPrefs.putString("ssid",wifiSsid)>0&&ok;
+  ok=securityPrefs.putString("wifipw",wifiPassword)>0&&ok;
+  ok=securityPrefs.putUChar("kcount",knownDeviceCount)>0&&ok;
+  for(int i=0;i<knownDeviceCount;i++){
+    String keyBase="dev"+String(i);
+    String macKey=keyBase+"mac";
+    String nameKey=keyBase+"name";
+    String typeKey=keyBase+"type";
+    ok=securityPrefs.putString(macKey.c_str(),knownDeviceMacs[i])>0&&ok;
+    ok=securityPrefs.putString(nameKey.c_str(),knownDeviceNames[i])>0&&ok;
+    ok=securityPrefs.putString(typeKey.c_str(),knownDeviceTypes[i])>0&&ok;
+  }
+  securityPrefs.end();
+  return ok;
+}
+void loadSec(){
+  if(!securityPrefs.begin("padhsec",true)) return;
+  parseMacs(securityPrefs.getString("admins",""),adminMacs,adminCount,12);
+  parseMacs(securityPrefs.getString("white",""),whiteMacs,whiteCount,24);
+  parseMacs(securityPrefs.getString("black",""),blackMacs,blackCount,24);
+  adminPassword=securityPrefs.getString("adminpw","0000");
+  if(adminPassword.length()<4||adminPassword.length()>32)adminPassword="0000";
+  whiteFilterEnabled=securityPrefs.getBool("whiteOn",false);
+  blackFilterEnabled=securityPrefs.getBool("blackOn",false);
+  wifiSsid=securityPrefs.getString("ssid",wifiSsid);
+  wifiPassword=securityPrefs.getString("wifipw",wifiPassword);
+  knownDeviceCount=min((uint8_t)24,securityPrefs.getUChar("kcount",0));
+  for(int i=0;i<knownDeviceCount;i++){
+    String keyBase="dev"+String(i);
+    String macKey=keyBase+"mac";
+    String nameKey=keyBase+"name";
+    String typeKey=keyBase+"type";
+    knownDeviceMacs[i]=normMac(securityPrefs.getString(macKey.c_str(),""));
+    knownDeviceNames[i]=securityPrefs.getString(nameKey.c_str(),"");
+    knownDeviceTypes[i]=securityPrefs.getString(typeKey.c_str(),"other");
+    if(!knownDeviceMacs[i].length()){
+      for(int j=i;j<knownDeviceCount-1;j++){
+        knownDeviceMacs[j]=knownDeviceMacs[j+1];
+        knownDeviceNames[j]=knownDeviceNames[j+1];
+        knownDeviceTypes[j]=knownDeviceTypes[j+1];
+      }
+      knownDeviceCount--;
+      i--;
+    }
+  }
+  securityPrefs.end();
+  if(whiteFilterEnabled&&blackFilterEnabled)blackFilterEnabled=false;
+  for(int i=0;i<adminCount;i++){
+    removeMac(adminMacs[i],whiteMacs,whiteCount);
+    removeMac(adminMacs[i],blackMacs,blackCount);
+  }
+}
 bool adminOK(){return webServer.hasHeader("X-Admin-Token")&&webServer.header("X-Admin-Token")==adminSessionToken&&adminSessionToken.length()&&(int32_t)(adminSessionUntil-millis())>0;}
 bool needAdmin(){if(adminOK()){adminSessionUntil=millis()+1800000UL;return true;}webServer.send(401,"application/json","{\"ok\":false,\"error\":\"admin_required\"}");return false;}
 void secLog(const char*e,String d=""){Serial.printf("[SECURITY] %s %s\n",e,d.c_str());}
@@ -4142,6 +4205,15 @@ void setup()
   Serial.begin(
     115200
   );
+
+  // Keep the MAX98357A I2S input pins at a defined idle level during boot.
+  // This reduces floating-input transients before the audio driver is started.
+  pinMode(I2S_BCLK, OUTPUT);
+  pinMode(I2S_LRC, OUTPUT);
+  pinMode(I2S_DOUT, OUTPUT);
+  digitalWrite(I2S_BCLK, LOW);
+  digitalWrite(I2S_LRC, LOW);
+  digitalWrite(I2S_DOUT, LOW);
 
   delay(
     500
