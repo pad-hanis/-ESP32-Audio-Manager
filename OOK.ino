@@ -228,7 +228,8 @@ WebServer webServer(80);
 String wifiSsid="ESP32-IMAGE-TEST",wifiPassword="12345678";
 Preferences securityPrefs;
 String adminMacs[12],adminNames[12],adminSurnames[12],whiteMacs[24],blackMacs[24];uint8_t adminCount=0,whiteCount=0,blackCount=0;
-String knownDeviceMacs[24],knownDeviceNames[24],knownDeviceTypes[24];uint8_t knownDeviceCount=0;
+String knownDeviceMacs[24],knownDeviceNames[24],knownDeviceTypes[24],knownDeviceRoles[24];uint16_t knownDevicePerms[24];uint8_t knownDeviceCount=0;
+static const uint16_t SEC_PERM_AUDIO=1U,SEC_PERM_FILE_READ=2U,SEC_PERM_FILE_MANAGE=4U,SEC_PERM_ALARMS=8U,SEC_PERM_RELAYS=16U,SEC_PERM_SETTINGS=32U,SEC_PERM_NETWORK=64U,SEC_PERM_ALL=127U,SEC_PERM_DEFAULT=31U;
 String jsonEscape(String s);
 String adminPassword="0000",adminSessionToken;bool whiteFilterEnabled=false,blackFilterEnabled=false;
 uint32_t adminSessionUntil=0,wifiRestartAt=0;bool wifiRestartPending=false;
@@ -265,7 +266,7 @@ bool saveSec(){
     String typeKey=keyBase+"type";
     ok=securityPrefs.putString(macKey.c_str(),knownDeviceMacs[i])>0&&ok;
     ok=securityPrefs.putString(nameKey.c_str(),knownDeviceNames[i])>0&&ok;
-    ok=securityPrefs.putString(typeKey.c_str(),knownDeviceTypes[i])>0&&ok;
+    ok=securityPrefs.putString(typeKey.c_str(),knownDeviceTypes[i])>0&&ok;String rk=keyBase+"role";ok=securityPrefs.putString(rk.c_str(),knownDeviceRoles[i].length()?knownDeviceRoles[i]:"کاربر عادی")>0&&ok;ok=securityPrefs.putUShort((keyBase+"perm").c_str(),knownDevicePerms[i])>0&&ok;
   }
   securityPrefs.end();
   return ok;
@@ -290,12 +291,12 @@ void loadSec(){
     String typeKey=keyBase+"type";
     knownDeviceMacs[i]=normMac(securityPrefs.getString(macKey.c_str(),""));
     knownDeviceNames[i]=securityPrefs.getString(nameKey.c_str(),"");
-    knownDeviceTypes[i]=securityPrefs.getString(typeKey.c_str(),"other");
+    knownDeviceTypes[i]=securityPrefs.getString(typeKey.c_str(),"other");String rk=keyBase+"role";knownDeviceRoles[i]=securityPrefs.getString(rk.c_str(),"کاربر عادی");knownDevicePerms[i]=securityPrefs.getUShort((keyBase+"perm").c_str(),SEC_PERM_DEFAULT)&SEC_PERM_ALL;
     if(!knownDeviceMacs[i].length()){
       for(int j=i;j<knownDeviceCount-1;j++){
         knownDeviceMacs[j]=knownDeviceMacs[j+1];
         knownDeviceNames[j]=knownDeviceNames[j+1];
-        knownDeviceTypes[j]=knownDeviceTypes[j+1];
+        knownDeviceTypes[j]=knownDeviceTypes[j+1];knownDeviceRoles[j]=knownDeviceRoles[j+1];knownDevicePerms[j]=knownDevicePerms[j+1];
       }
       knownDeviceCount--;
       i--;
@@ -308,12 +309,15 @@ void loadSec(){
     removeMac(adminMacs[i],blackMacs,blackCount);
   }
 }
+String secClientMac(){wifi_sta_list_t st={};wifi_sta_mac_ip_list_t ips={};if(esp_wifi_ap_get_sta_list(&st)!=ESP_OK||esp_wifi_ap_get_sta_list_with_ip(&st,&ips)!=ESP_OK)return "";String rip=webServer.client().remoteIP().toString();for(int i=0;i<st.num&&i<ips.num;i++)if(IPAddress(ips.sta[i].ip.addr).toString()==rip)return macText(st.sta[i].mac);return "";}
+uint16_t secPermissionsForMac(String mac){if(isAdmin(mac))return SEC_PERM_ALL;for(int i=0;i<knownDeviceCount;i++)if(knownDeviceMacs[i]==mac)return knownDevicePerms[i];return SEC_PERM_DEFAULT;}
+bool needPermission(uint16_t p){if(adminOK()){adminSessionUntil=millis()+1800000UL;return true;}String m=secClientMac();if(m.length()&&(secPermissionsForMac(m)&p)==p)return true;webServer.send(403,"application/json","{\"ok\":false,\"error\":\"permission_denied\"}");secLog("PERMISSION_DENIED",m);return false;}
 bool adminOK(){return webServer.hasHeader("X-Admin-Token")&&webServer.header("X-Admin-Token")==adminSessionToken&&adminSessionToken.length()&&(int32_t)(adminSessionUntil-millis())>0;}
 bool needAdmin(){if(adminOK()){adminSessionUntil=millis()+1800000UL;return true;}webServer.send(401,"application/json","{\"ok\":false,\"error\":\"admin_required\"}");return false;}
 void secLog(const char*e,String d=""){Serial.printf("[SECURITY] %s %s\n",e,d.c_str());}
 bool secIsConnectedMac(String m){wifi_sta_list_t st={};if(esp_wifi_ap_get_sta_list(&st)!=ESP_OK)return false;for(int i=0;i<st.num;i++)if(macText(st.sta[i].mac)==m)return true;return false;}
 void secIssueToken(){char t[17];snprintf(t,sizeof(t),"%08lX%08lX",(unsigned long)esp_random(),(unsigned long)esp_random());adminSessionToken=t;adminSessionUntil=millis()+1800000UL;}
-void secLogin(){String m=normMac(webServer.arg("mac")),p=webServer.arg("password");if(!secIsConnectedMac(m)||!isAdmin(m)||p!=adminPassword){secLog("LOGIN_FAILED",m);webServer.send(403,"application/json","{\"ok\":false}");return;}int ai=-1;for(int z=0;z<adminCount;z++)if(adminMacs[z]==m){ai=z;break;}String n=webServer.arg("name"),sn=webServer.arg("surname");n.trim();sn.trim();if(ai>=0){if((adminNames[ai].length()&&n!=adminNames[ai])||(adminSurnames[ai].length()&&sn!=adminSurnames[ai])){webServer.send(403,"application/json","{\"ok\":false}");return;}if(!adminNames[ai].length()&&n.length())adminNames[ai]=n;if(!adminSurnames[ai].length()&&sn.length())adminSurnames[ai]=sn;saveSec();}secIssueToken();webServer.send(200,"application/json","{\"ok\":true,\"token\":\""+adminSessionToken+"\"}");}
+void secLogin(){String m=normMac(webServer.arg("mac")),p=webServer.arg("password");if(!secIsConnectedMac(m)||!isAdmin(m)||p!=adminPassword){secLog("LOGIN_FAILED",m);webServer.send(403,"application/json","{\"ok\":false}");return;}int ai=-1;for(int z=0;z<adminCount;z++)if(adminMacs[z]==m){ai=z;break;}String n=webServer.arg("name"),sn=webServer.arg("surname");n.trim();sn.trim();if(ai>=0){if(!adminNames[ai].length()&&n.length())adminNames[ai]=n;if(!adminSurnames[ai].length()&&sn.length())adminSurnames[ai]=sn;saveSec();}secIssueToken();webServer.send(200,"application/json","{\"ok\":true,\"token\":\""+adminSessionToken+"\"}");}
 void secEnroll(){String m=normMac(webServer.arg("mac")),p=webServer.arg("password"),name=webServer.arg("name"),surname=webServer.arg("surname");name.trim();surname.trim();bool first=(adminCount==0);if(!m.length()||!secIsConnectedMac(m)){webServer.send(403,"application/json","{\"ok\":false,\"error\":\"device_not_connected\"}");return;}if(!name.length()||name.length()>40||surname.length()>40){webServer.send(400,"application/json","{\"ok\":false,\"error\":\"admin_name_required\"}");return;}if(p.length()<4||p.length()>32){webServer.send(400,"application/json","{\"ok\":false,\"error\":\"invalid_admin_password\"}");return;}if(!first&&p!=adminPassword){webServer.send(403,"application/json","{\"ok\":false,\"error\":\"wrong_security_password\"}");return;}if(isAdmin(m)){webServer.send(409,"application/json","{\"ok\":false,\"error\":\"already_admin\"}");return;}if(adminCount>=12){webServer.send(507,"application/json","{\"ok\":false,\"error\":\"admin_limit\"}");return;}String oldPassword=adminPassword;if(first)adminPassword=p;adminMacs[adminCount]=m;adminNames[adminCount]=name;adminSurnames[adminCount]=surname;adminCount++;removeMac(m,whiteMacs,whiteCount);removeMac(m,blackMacs,blackCount);if(!saveSec()){adminPassword=oldPassword;adminCount--;adminMacs[adminCount]="";adminNames[adminCount]="";adminSurnames[adminCount]="";webServer.send(500,"application/json","{\"ok\":false,\"error\":\"save_failed\"}");return;}if(first){secIssueToken();secLog("FIRST_ADMIN_ENROLLED",m);webServer.send(200,"application/json","{\"ok\":true,\"token\":\""+adminSessionToken+"\"}");}else{secLog("ADMIN_ADDED",m);webServer.send(200,"application/json","{\"ok\":true}");}}
 void secPassword(){if(!needAdmin())return;String a=webServer.arg("current"),b=webServer.arg("next");if(a!=adminPassword||b.length()<4||b.length()>32||b!=webServer.arg("repeat")){webServer.send(400,"application/json","{\"ok\":false,\"error\":\"invalid_password_change\"}");return;}if(!securityPrefs.begin("padhsec",false)){webServer.send(500,"application/json","{\"ok\":false,\"error\":\"storage_unavailable\"}");return;}size_t written=securityPrefs.putString("adminpw",b);String check=securityPrefs.getString("adminpw","");securityPrefs.end();if(!written||check!=b){webServer.send(500,"application/json","{\"ok\":false,\"error\":\"storage_write_failed\"}");return;}adminPassword=b;webServer.send(200,"application/json","{\"ok\":true}");}
 void secAdminDelete(){if(!needAdmin())return;String m=normMac(webServer.arg("mac"));if(!isAdmin(m)||adminCount<=1){webServer.send(409,"application/json","{\"ok\":false,\"error\":\"last_admin_protected\"}");return;}removeAdmin(m);if(!saveSec()){webServer.send(500,"application/json","{\"ok\":false}");return;}webServer.send(200,"application/json","{\"ok\":true}");}
@@ -326,8 +330,9 @@ void secPublicReset(){if(!needAdmin())return;if(publicResetRequested||physicalCo
 void secWifi(){if(!needAdmin())return;String n=webServer.arg("ssid"),p=webServer.arg("password");n.trim();if(!n.length()||n.length()>32||(p.length()&&(p.length()<8||p.length()>63))){webServer.send(400,"application/json","{\"ok\":false,\"error\":\"invalid_wifi\"}");return;}String nextPassword=p.length()?p:wifiPassword;if(!securityPrefs.begin("padhsec",false)){webServer.send(500,"application/json","{\"ok\":false,\"error\":\"storage_unavailable\"}");return;}size_t sw=securityPrefs.putString("ssid",n);size_t pw=securityPrefs.putString("wifipw",nextPassword);String savedSsid=securityPrefs.getString("ssid",""),savedPassword=securityPrefs.getString("wifipw","");securityPrefs.end();if(!sw||!pw||savedSsid!=n||savedPassword!=nextPassword){webServer.send(500,"application/json","{\"ok\":false,\"error\":\"storage_write_failed\"}");return;}wifiSsid=n;wifiPassword=nextPassword;wifiRestartPending=true;wifiRestartAt=millis()+6500;webServer.sendHeader("Cache-Control","no-store");webServer.send(202,"application/json","{\"ok\":true,\"reconnect_required\":true,\"restart_delay_ms\":6500}");}
 uint8_t knownDeviceIndex(String m){for(int i=0;i<knownDeviceCount;i++)if(knownDeviceMacs[i]==m)return i;return 255;}
 bool secMacConnected(String m,const wifi_sta_list_t& st){for(int i=0;i<st.num;i++)if(macText(st.sta[i].mac)==m)return true;return false;}
-void secStations(){wifi_sta_list_t st={};wifi_sta_mac_ip_list_t ips={};esp_wifi_ap_get_sta_list(&st);esp_wifi_ap_get_sta_list_with_ip(&st,&ips);String clientIp=webServer.client().remoteIP().toString();String j="{\"ssid\":\""+jsonEscape(wifiSsid)+"\",\"adminCount\":"+String(adminCount)+",\"thisClientIp\":\""+clientIp+"\",\"stations\":[";for(int i=0;i<st.num;i++){if(i)j+=",";String m=macText(st.sta[i].mac);uint8_t k=knownDeviceIndex(m);int ai=-1;for(int z=0;z<adminCount;z++)if(adminMacs[z]==m){ai=z;break;}String ip=(i<ips.num)?IPAddress(ips.sta[i].ip.addr).toString():"";j+="{\"mac\":\""+m+"\",\"ip\":\""+ip+"\",\"rssi\":"+String(st.sta[i].rssi)+",\"admin\":"+String(ai>=0?"true":"false")+",\"adminName\":\""+(ai>=0?jsonEscape(adminNames[ai]):"")+"\",\"adminSurname\":\""+(ai>=0?jsonEscape(adminSurnames[ai]):"")+"\",\"name\":\""+(k<24?jsonEscape(knownDeviceNames[k]):"")+"\",\"type\":\""+(k<24?jsonEscape(knownDeviceTypes[k]):"")+"\",\"known\":"+String(k<24?"true":"false")+"}";}j+="],\"saved\":[";for(int i=0;i<knownDeviceCount;i++){if(i)j+=",";j+="{\"mac\":\""+knownDeviceMacs[i]+"\",\"name\":\""+jsonEscape(knownDeviceNames[i])+"\",\"type\":\""+jsonEscape(knownDeviceTypes[i])+"\",\"connected\":"+String(secMacConnected(knownDeviceMacs[i],st)?"true":"false")+",\"admin\":"+String(isAdmin(knownDeviceMacs[i])?"true":"false")+"}";}j+="]}";webServer.send(200,"application/json",j);}
+void secStations(){wifi_sta_list_t st={};wifi_sta_mac_ip_list_t ips={};esp_wifi_ap_get_sta_list(&st);esp_wifi_ap_get_sta_list_with_ip(&st,&ips);String clientIp=webServer.client().remoteIP().toString();String j="{\"ssid\":\""+jsonEscape(wifiSsid)+"\",\"adminCount\":"+String(adminCount)+",\"thisClientIp\":\""+clientIp+"\",\"stations\":[";for(int i=0;i<st.num;i++){if(i)j+=",";String m=macText(st.sta[i].mac);uint8_t k=knownDeviceIndex(m);int ai=-1;for(int z=0;z<adminCount;z++)if(adminMacs[z]==m){ai=z;break;}String ip=(i<ips.num)?IPAddress(ips.sta[i].ip.addr).toString():"";j+="{\"mac\":\""+m+"\",\"ip\":\""+ip+"\",\"rssi\":"+String(st.sta[i].rssi)+",\"admin\":"+String(ai>=0?"true":"false")+",\"adminName\":\""+(ai>=0?jsonEscape(adminNames[ai]):"")+"\",\"adminSurname\":\""+(ai>=0?jsonEscape(adminSurnames[ai]):"")+"\",\"name\":\""+(k<24?jsonEscape(knownDeviceNames[k]):"")+"\",\"type\":\""+(k<24?jsonEscape(knownDeviceTypes[k]):"")+"\",\"known\":"+String(k<24?"true":"false")+"}";}j+="],\"saved\":[";for(int i=0;i<knownDeviceCount;i++){if(i)j+=",";j+="{\"mac\":\""+knownDeviceMacs[i]+"\",\"name\":\""+jsonEscape(knownDeviceNames[i])+"\",\"type\":\""+jsonEscape(knownDeviceTypes[i])+"\",\"connected\":"+String(secMacConnected(knownDeviceMacs[i],st)?"true":"false")+",\"admin\":"+String(isAdmin(knownDeviceMacs[i])?"true":"false")+",\"role\":\""+jsonEscape(knownDeviceRoles[i])+"\",\"permissions\":"+String(knownDevicePerms[i])+"}";}j+="]}";webServer.send(200,"application/json",j);}
 void secDevice(){if(!needAdmin())return;String m=normMac(webServer.arg("mac")),a=webServer.arg("action");if(!m.length()){webServer.send(400,"application/json","{\"ok\":false}");return;}int idx=(int)knownDeviceIndex(m);if(a=="delete"){if(idx<0||idx>=knownDeviceCount){webServer.send(404,"application/json","{\"ok\":false}");return;}for(int i=idx;i<knownDeviceCount-1;i++){knownDeviceMacs[i]=knownDeviceMacs[i+1];knownDeviceNames[i]=knownDeviceNames[i+1];knownDeviceTypes[i]=knownDeviceTypes[i+1];}knownDeviceCount--;knownDeviceMacs[knownDeviceCount]=knownDeviceNames[knownDeviceCount]=knownDeviceTypes[knownDeviceCount]="";}else if(a=="save"){if(idx==255){wifi_sta_list_t st={};if(esp_wifi_ap_get_sta_list(&st)!=ESP_OK||!secMacConnected(m,st)){webServer.send(409,"application/json","{\"ok\":false,\"error\":\"device_not_connected\"}");return;}}String n=webServer.arg("name"),t=webServer.arg("type");n.trim();if(!n.length()||n.length()>32){webServer.send(400,"application/json","{\"ok\":false,\"error\":\"invalid_name\"}");return;}if(t!="phone"&&t!="laptop"&&t!="tablet"&&t!="other")t="other";if(idx==255){if(knownDeviceCount>=24){webServer.send(507,"application/json","{\"ok\":false}");return;}idx=knownDeviceCount++;knownDeviceMacs[idx]=m;}knownDeviceNames[idx]=n;knownDeviceTypes[idx]=t;}else{webServer.send(400,"application/json","{\"ok\":false}");return;}if(!saveSec()){webServer.send(500,"application/json","{\"ok\":false}");return;}webServer.send(200,"application/json","{\"ok\":true}");}
+void secPermissions(){if(!needAdmin())return;String m=normMac(webServer.arg("mac"));int ix=(int)knownDeviceIndex(m);if(ix<0||ix>=knownDeviceCount){webServer.send(404,"application/json","{\"ok\":false,\"error\":\"device_not_found\"}");return;}if(webServer.method()==HTTP_GET){webServer.send(200,"application/json","{\"ok\":true,\"role\":\""+jsonEscape(knownDeviceRoles[ix])+"\",\"permissions\":"+String(knownDevicePerms[ix])+"}");return;}String role=webServer.arg("role");role.trim();long mask=webServer.arg("permissions").toInt();if(!role.length()||role.length()>32||mask<0||mask>SEC_PERM_ALL){webServer.send(400,"application/json","{\"ok\":false,\"error\":\"invalid_role_or_permissions\"}");return;}knownDeviceRoles[ix]=role;knownDevicePerms[ix]=(uint16_t)mask;if(!saveSec()){webServer.send(500,"application/json","{\"ok\":false,\"error\":\"save_failed\"}");return;}secLog("PERMISSIONS_UPDATED",m+" "+role+" "+String(mask));webServer.send(200,"application/json","{\"ok\":true}");}
 void secEvent(WiFiEvent_t e,WiFiEventInfo_t i){if(e==ARDUINO_EVENT_WIFI_AP_STACONNECTED&&apStationQueue){PendingApStation p={};memcpy(p.mac,i.wifi_ap_staconnected.mac,6);p.aid=i.wifi_ap_staconnected.aid;xQueueSend(apStationQueue,&p,0);}}
 void secProcess(){if(!apStationQueue)return;PendingApStation p;while(xQueueReceive(apStationQueue,&p,0)==pdTRUE){String m=macText(p.mac);if(!secAllowed(m)){esp_wifi_deauth_sta(p.aid);secLog("STATION_BLOCKED",m);}}}
 void secWifiRestart(){if(!wifiRestartPending||(int32_t)(millis()-wifiRestartAt)<0)return;wifiRestartPending=false;WiFi.softAPdisconnect(true);vTaskDelay(pdMS_TO_TICKS(250));bool ok=WiFi.softAP(wifiSsid.c_str(),wifiPassword.c_str(),6,false,4);Serial.printf("[WIFI] Restart %s SSID=%s\n",ok?"OK":"FAILED",wifiSsid.c_str());}
@@ -1812,7 +1817,7 @@ select{border-color:#c9bea4!important;color-scheme:light}
 .field input[type="checkbox"]:checked,.modes input[type="checkbox"]:checked{background:#319b65!important;border-color:#278653!important}
 .password-visibility svg{width:21px;height:21px;display:block;margin:auto;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 
-</style>
+.security-permission-line{display:flex;align-items:center;gap:10px;padding:7px 4px}.security-permission-line input{accent-color:#319b65;width:18px;height:18px}.item input[aria-label="نام نقش"]{max-width:180px;min-width:110px}</style>
 </head>
 <body>
 <div class="app">
@@ -1882,7 +1887,7 @@ select{border-color:#c9bea4!important;color-scheme:light}
 <article class="card" id="secPanel" hidden><div class="sectionhead"><h2>مدیریت مدیران و امنیت</h2></div>
 <h3>تغییر نام و رمز Wi-Fi</h3><div class="field"><label for="secSSID">نام شبکه</label><input id="secSSID" maxlength="32"></div><div class="field"><label for="secWifiPw">رمز جدید Wi-Fi</label><input id="secWifiPw" type="password" maxlength="63" placeholder="حداقل ۸ نویسه"></div><button id="secSaveWifi" type="button">ذخیره تنظیمات Wi-Fi</button>
 <h3>فیلتر دسترسی دستگاه‌ها</h3><div class="security-filter-row"><label for="secWhite"><input id="secWhite" type="checkbox"> <span>✓ فهرست سفید</span><small>فقط دستگاه‌های این فهرست مجاز باشند.</small></label><label for="secBlack"><input id="secBlack" type="checkbox"> <span>✓ فهرست سیاه</span><small>دستگاه‌های این فهرست مسدود شوند.</small></label></div><div id="secLists" class="list"></div>
-<h3>مدیران ثبت‌شده</h3><div id="secAdmins" class="list"></div>
+<h3>مدیران ثبت‌شده</h3><div id="secAdmins" class="list"></div><h3>سطح دسترسی دستگاه‌ها</h3><p class="note">برای هر دستگاه نقش دلخواه و مجوزهای مستقل تعیین کنید. مدیران ثبت‌شده همیشه دسترسی کامل دارند.</p><div id="secPermissionDevices" class="list"></div>
 <h3>تغییر رمز مشترک مدیران</h3><div class="field"><label for="secOld">رمز فعلی</label><input id="secOld" type="password"></div><div class="field"><label for="secNew">رمز جدید</label><input id="secNew" type="password"></div><div class="field"><label for="secAgain">تکرار رمز جدید</label><input id="secAgain" type="password"></div><button id="secChange" type="button">تغییر رمز مدیران</button>
 <h3>بازگردانی دسترسی به حالت عمومی</h3><p class="note">مدیران و فهرست‌های سفید و سیاه پاک می‌شوند؛ اطلاعات Wi-Fi و دستگاه‌های نام‌گذاری‌شده حفظ می‌شوند. تأیید نهایی روی TFT انجام می‌شود.</p><button id="secPublicReset" class="danger" type="button">درخواست بازگردانی عمومی</button></article></section><section id="settings" class="pg">
     <article class="card" id="settingsLockCard"><h2>قفل تنظیمات</h2><label class="lock-setting-label"><input id="settingsLock" type="checkbox"> برای جلوگیری از لمس یا تغییر ناخواسته، این گزینه را فعال کنید تا تمام تنظیمات این صفحه غیرفعال شوند.</label></article>
@@ -2067,7 +2072,8 @@ async function secRefresh(){try{const r=await fetch('/api/security/stations');if
  const saved=$('#secSavedDevices');saved.replaceChildren();if(!d.saved.length)saved.append(secNode('div','empty','هنوز دستگاهی ذخیره نشده است.'));
  d.saved.forEach(x=>{const row=secNode('div',x.admin?'item admin-row':'item'),info=secNode('div','nm');info.append(secNode('strong','',x.name||'بدون نام'),secNode('div','small muted',secTypeLabel(x.type)+' · '+x.mac+' · '+(x.connected?'متصل':'آفلاین')+(x.admin?' · مدیر':'')));row.append(info,secMenu(x.mac,Object.assign({},x,{known:true,adminCount:d.adminCount})));saved.append(row)});
  await secRefreshAdmin()}catch(e){$('#secConnected').replaceChildren(secNode('div','empty','دریافت فهرست دستگاه‌ها ناموفق بود.'))}}
-async function secRefreshAdmin(){const token=localStorage.getItem('padh_admin_token');$('#secPanel').hidden=!token;if(!token)return;try{const r=await secCall('/api/security/list');if(!r.ok)throw Error();const d=await r.json();const sr=await fetch('/api/security/stations');const sd=sr.ok?await sr.json():{stations:[]};const connected=new Set((sd.stations||[]).map(x=>x.mac));$('#secSSID').value=d.ssid||'';$('#secWhite').checked=!!d.whiteOn;$('#secBlack').checked=!!d.blackOn;$('#secLists').replaceChildren();for(const [kind,arr] of [['white',d.white],['black',d.black]]){const card=secNode('div','item');card.append(secNode('strong','',kind==='white'?'فهرست سفید':'فهرست سیاه'));arr.forEach(mac=>{const line=secNode('div','item security-list-member'),label=secNode('span','small',mac),menu=secMenu(mac,{known:false,connected:connected.has(mac),admin:false,adminCount:d.admins.length,listKind:kind}),actions=menu.querySelector('.file-actions');actions.append(secAction(kind==='white'?'انتقال به فهرست سیاه':'انتقال به فهرست سفید',async()=>{const target=kind==='white'?'black':'white';const q=await secCall('/api/security/mac',{mac,list:target,action:'add'});if(q.ok)secRefresh();else toast('انتقال به فهرست دیگر ناموفق بود',true)}),secAction('حذف از فهرست',async()=>{const q=await secCall('/api/security/mac',{mac,list:kind,action:'remove'});if(q.ok)secRefresh();else toast('حذف MAC ناموفق بود',true)}));line.append(label,menu);card.append(line)});$('#secLists').append(card)}$('#secAdmins').replaceChildren();d.admins.forEach(admin=>{const row=secNode('div','item admin-row'),label=[admin.name,admin.surname].filter(Boolean).join(' '),info=secNode('div','nm');info.append(secNode('strong','',label||'مدیر بدون نام'),secNode('div','small muted',admin.mac));row.append(info);if(d.admins.length>1){const menu=secNode('details','file-menu'),sum=secNode('summary','','⋮'),actions=secNode('div','file-actions');menu.append(sum,actions);actions.append(secAction('حذف از مدیران',async()=>{if(!confirm('این دستگاه از مدیران حذف شود؟'))return;const q=await secCall('/api/security/admin/delete',{mac:admin.mac});if(q.ok)secRefresh();else toast('حذف مدیر ناموفق بود',true)}));row.append(menu)}$('#secAdmins').append(row)})}catch(e){localStorage.removeItem('padh_admin_token');$('#secPanel').hidden=true;$('#secAdminHint').textContent='نشست مدیریت فعال نیست. برای بازیابی دسترسی، در فهرست دستگاه‌های متصل، منوی سه‌نقطه دستگاهی را که قبلاً مدیر شده باز کنید و «ورود به‌عنوان مدیر» را بزنید. تا پیش از ورود مدیر، ویرایش نام، تنظیمات Wi-Fi و فهرست‌های سفید و سیاه قفل می‌مانند.';if(page==='settings'){location.hash='#connections';toast('نشست مدیریت منقضی شده است؛ از منوی دستگاه مدیر دوباره وارد شوید.',true)}else toast('نشست مدیریت فعال نیست؛ برای ویرایش دستگاه‌ها ابتدا از منوی سه‌نقطه دستگاه مدیر وارد شوید.',true)}}
+async function secRenderPermissionDevices(devices){const host=$('#secPermissionDevices');if(!host)return;host.replaceChildren();const defs=[['پخش و کنترل موسیقی',1],['مشاهده فایل‌های کارت حافظه',2],['مدیریت فایل‌ها: بارگذاری، حذف و تغییر نام',4],['مدیریت آلارم‌ها',8],['کنترل و زمان‌بندی رله‌ها',16],['تنظیمات دستگاه و نمایشگر',32],['تنظیمات شبکه و امنیت',64]];for(const d of devices){if(d.admin)continue;const card=secNode('div','item'),head=secNode('div','sectionhead'),title=secNode('strong','',d.name||d.mac),role=document.createElement('input');role.maxLength=32;role.value=d.role||'کاربر عادی';role.placeholder='نام نقش';role.setAttribute('aria-label','نام نقش');head.append(title,role);card.append(head);const checks=[];for(const [label,bit] of defs){const line=secNode('label','security-permission-line'),cb=document.createElement('input');cb.type='checkbox';cb.checked=((Number(d.permissions)||0)&bit)!==0;line.append(cb,document.createTextNode(label));card.append(line);checks.push([cb,bit])}card.append(secAction('ذخیره دسترسی‌ها',async()=>{let mask=0;for(const [cb,bit] of checks)if(cb.checked)mask|=bit;try{const r=await secCall('/api/security/permissions',{mac:d.mac,role:role.value.trim(),permissions:String(mask)});const v=await r.json();if(!r.ok||!v.ok)throw Error(v.error||'save_failed');toast('سطح دسترسی ذخیره شد');secRefresh()}catch(e){toast('ذخیره سطح دسترسی ناموفق بود؛ نام نقش و اتصال را بررسی کنید.',true)}}));host.append(card)}}
+async function secRefreshAdmin(){const token=localStorage.getItem('padh_admin_token');$('#secPanel').hidden=!token;if(!token)return;try{const r=await secCall('/api/security/list');if(!r.ok)throw Error();const d=await r.json();const sr=await fetch('/api/security/stations');const sd=sr.ok?await sr.json():{stations:[]};const connected=new Set((sd.stations||[]).map(x=>x.mac));$('#secSSID').value=d.ssid||'';$('#secWhite').checked=!!d.whiteOn;$('#secBlack').checked=!!d.blackOn;$('#secLists').replaceChildren();for(const [kind,arr] of [['white',d.white],['black',d.black]]){const card=secNode('div','item');card.append(secNode('strong','',kind==='white'?'فهرست سفید':'فهرست سیاه'));arr.forEach(mac=>{const line=secNode('div','item security-list-member'),label=secNode('span','small',mac),menu=secMenu(mac,{known:false,connected:connected.has(mac),admin:false,adminCount:d.admins.length,listKind:kind}),actions=menu.querySelector('.file-actions');actions.append(secAction(kind==='white'?'انتقال به فهرست سیاه':'انتقال به فهرست سفید',async()=>{const target=kind==='white'?'black':'white';const q=await secCall('/api/security/mac',{mac,list:target,action:'add'});if(q.ok)secRefresh();else toast('انتقال به فهرست دیگر ناموفق بود',true)}),secAction('حذف از فهرست',async()=>{const q=await secCall('/api/security/mac',{mac,list:kind,action:'remove'});if(q.ok)secRefresh();else toast('حذف MAC ناموفق بود',true)}));line.append(label,menu);card.append(line)});$('#secLists').append(card)}$('#secAdmins').replaceChildren();d.admins.forEach(admin=>{const row=secNode('div','item admin-row'),label=[admin.name,admin.surname].filter(Boolean).join(' '),info=secNode('div','nm');info.append(secNode('strong','',label||'مدیر بدون نام'),secNode('div','small muted',admin.mac));row.append(info);if(d.admins.length>1){const menu=secNode('details','file-menu'),sum=secNode('summary','','⋮'),actions=secNode('div','file-actions');menu.append(sum,actions);actions.append(secAction('حذف از مدیران',async()=>{if(!confirm('این دستگاه از مدیران حذف شود؟'))return;const q=await secCall('/api/security/admin/delete',{mac:admin.mac});if(q.ok)secRefresh();else toast('حذف مدیر ناموفق بود',true)}));row.append(menu)}$('#secAdmins').append(row)});await secRenderPermissionDevices(sd.saved||[])}catch(e){localStorage.removeItem('padh_admin_token');$('#secPanel').hidden=true;$('#secAdminHint').textContent='نشست مدیریت فعال نیست. برای بازیابی دسترسی، در فهرست دستگاه‌های متصل، منوی سه‌نقطه دستگاهی را که قبلاً مدیر شده باز کنید و «ورود به‌عنوان مدیر» را بزنید. تا پیش از ورود مدیر، ویرایش نام، تنظیمات Wi-Fi و فهرست‌های سفید و سیاه قفل می‌مانند.';if(page==='settings'){location.hash='#connections';toast('نشست مدیریت منقضی شده است؛ از منوی دستگاه مدیر دوباره وارد شوید.',true)}else toast('نشست مدیریت فعال نیست؛ برای ویرایش دستگاه‌ها ابتدا از منوی سه‌نقطه دستگاه مدیر وارد شوید.',true)}}
 $('#secRefreshBtn')?.addEventListener('click',secRefresh);
 $('#secSaveWifi')?.addEventListener('click',async()=>{const b=$('#secSaveWifi'),old=b.textContent,ssid=$('#secSSID').value.trim(),pw=$('#secWifiPw').value;b.disabled=true;b.textContent='در حال ذخیره…';try{const r=await secCall('/api/security/wifi',{ssid,password:pw});const v=await r.json();if(!r.ok||!v.ok)throw Error(v.error||'save_failed');$('#secWifiPw').value='';toast('نام و رمز جدید ذخیره شد. پس از چند ثانیه شبکه با مشخصات جدید بالا می‌آید؛ فقط در صورت تغییر نام یا رمز، دوباره به شبکه متصل شوید.')}catch(e){toast(e.message==='invalid_wifi'?'نام شبکه یا طول رمز Wi-Fi معتبر نیست.':e.message==='storage_write_failed'?'نوشتن تنظیمات Wi-Fi در حافظه داخلی انجام نشد.':'ذخیره Wi-Fi ناموفق بود؛ نام شبکه و رمز را بررسی کنید.',true)}finally{b.disabled=false;b.textContent=old}});
 $('#secWhite')?.addEventListener('change',async e=>{try{const r=await secCall('/api/security/filter',{mode:'white',enabled:e.target.checked?'1':'0'});if(!r.ok)throw Error();$('#secBlack').checked=false;secRefresh()}catch(x){e.target.checked=false;toast('فعال‌سازی فهرست سفید ناموفق بود',true)}});
@@ -3441,18 +3447,18 @@ void setupWebServer()
   // Fast routes stay completely outside the SD mutex.
   webServer.on("/", HTTP_GET, handleMusicRoot);
   webServer.on("/music", HTTP_GET, handleMusicRoot);
-  webServer.on("/play", HTTP_GET, handlePlay);
-  webServer.on("/toggle", HTTP_GET, handlePlayToggle);
-  webServer.on("/pause", HTTP_GET, handlePause);
-  webServer.on("/stop", HTTP_GET, handleStop);
-  webServer.on("/next", HTTP_GET, handleNext);
-  webServer.on("/prev", HTTP_GET, handlePrevious);
-  webServer.on("/playfile", HTTP_GET, handlePlayFile);
-  webServer.on("/mode", HTTP_GET, handleMode);
-  webServer.on("/volume", HTTP_GET, handleVolume);
-  webServer.on("/eq", HTTP_GET, handleEQ);
-  webServer.on("/speed", HTTP_GET, handlePlaybackSpeed);
-  webServer.on("/relay/manual", HTTP_GET, handleManualRelay);
+  webServer.on("/play", HTTP_GET, [](){if(!needPermission(SEC_PERM_AUDIO))return;handlePlay();});
+  webServer.on("/toggle", HTTP_GET, [](){if(!needPermission(SEC_PERM_AUDIO))return;handlePlayToggle();});
+  webServer.on("/pause", HTTP_GET, [](){if(!needPermission(SEC_PERM_AUDIO))return;handlePause();});
+  webServer.on("/stop", HTTP_GET, [](){if(!needPermission(SEC_PERM_AUDIO))return;handleStop();});
+  webServer.on("/next", HTTP_GET, [](){if(!needPermission(SEC_PERM_AUDIO))return;handleNext();});
+  webServer.on("/prev", HTTP_GET, [](){if(!needPermission(SEC_PERM_AUDIO))return;handlePrevious();});
+  webServer.on("/playfile", HTTP_GET, [](){if(!needPermission(SEC_PERM_AUDIO))return;handlePlayFile();});
+  webServer.on("/mode", HTTP_GET, [](){if(!needPermission(SEC_PERM_AUDIO))return;handleMode();});
+  webServer.on("/volume", HTTP_GET, [](){if(!needPermission(SEC_PERM_AUDIO))return;handleVolume();});
+  webServer.on("/eq", HTTP_GET, [](){if(!needPermission(SEC_PERM_AUDIO))return;handleEQ();});
+  webServer.on("/speed", HTTP_GET, [](){if(!needPermission(SEC_PERM_AUDIO))return;handlePlaybackSpeed();});
+  webServer.on("/relay/manual", HTTP_GET, [](){if(!needPermission(SEC_PERM_RELAYS))return;handleManualRelay();});
   webServer.on("/api/status", HTTP_GET, handleApiStatus);
   webServer.on("/api/security/login",HTTP_POST,secLogin);
   webServer.on("/api/security/enroll",HTTP_POST,secEnroll);
@@ -3465,6 +3471,7 @@ void setupWebServer()
   webServer.on("/api/security/public-reset",HTTP_POST,secPublicReset);
   webServer.on("/api/security/stations",HTTP_GET,secStations);
   webServer.on("/api/security/device",HTTP_POST,secDevice);
+  webServer.on("/api/security/permissions",HTTP_ANY,secPermissions);
   const char* securityHeaders[]={"X-Admin-Token"};webServer.collectHeaders(securityHeaders,1);
   webServer.on("/api/joystick", HTTP_GET, handleApiJoystick);
   webServer.on("/api/joystick", HTTP_POST, [](){if(!needAdmin())return;handleApiJoystick();});
@@ -3478,35 +3485,35 @@ void setupWebServer()
   webServer.on("/api/display", HTTP_POST, [](){if(!needAdmin())return;handleDisplaySettings();});
   webServer.on("/api/factory-reset/request", HTTP_POST, [](){if(!needAdmin())return;handleFactoryResetRequest();});
   webServer.on("/api/factory-reset/status", HTTP_GET, handleFactoryResetStatus);
-  webServer.on("/api/time", HTTP_GET, handleApiTime);
+  webServer.on("/api/time", HTTP_GET, [](){if(!needPermission(SEC_PERM_SETTINGS))return;handleApiTime();});
   webServer.on("/api/time", HTTP_POST, handleApiTime);
-  webServer.on("/api/alarms", HTTP_GET, handleApiAlarms);
-  webServer.on("/api/relay-names", HTTP_GET, handleApiRelayNames);
-  webServer.on("/api/mp3", HTTP_GET, handleApiMp3);
-  webServer.on("/api/all-files", HTTP_GET, handleApiAllFilesLocked);
+  webServer.on("/api/alarms", HTTP_GET, [](){if(!needPermission(SEC_PERM_ALARMS))return;handleApiAlarms();});
+  webServer.on("/api/relay-names", HTTP_GET, [](){if(!needPermission(SEC_PERM_RELAYS))return;handleApiRelayNames();});
+  webServer.on("/api/mp3", HTTP_GET, [](){if(!needPermission(SEC_PERM_FILE_READ))return;handleApiMp3();});
+  webServer.on("/api/all-files", HTTP_GET, [](){if(!needPermission(SEC_PERM_FILE_READ))return;handleApiAllFilesLocked();});
   webServer.on("/clock", HTTP_POST, handleClockPost);
 
   // SD-backed routes take the mutex only for the duration of their handler.
-  webServer.on("/folder", HTTP_GET, handleFolderLocked);
-  webServer.on("/delete", HTTP_GET, handleDeleteLocked);
-  webServer.on("/upload", HTTP_POST, handleUploadChunkDone, handleUploadChunk);
-  webServer.on("/upload-finish", HTTP_POST, handleUploadFinish);
-  webServer.on("/upload-cancel", HTTP_POST, handleUploadCancel);
-  webServer.on("/seek", HTTP_GET, handleSeekLocked);
-  webServer.on("/api/list", HTTP_GET, handleApiList);
+  webServer.on("/folder", HTTP_GET, [](){if(!needPermission(SEC_PERM_FILE_READ))return;handleFolderLocked();});
+  webServer.on("/delete", HTTP_GET, [](){if(!needPermission(SEC_PERM_FILE_MANAGE))return;handleDeleteLocked();});
+  webServer.on("/upload", HTTP_POST, [](){if(!needPermission(SEC_PERM_FILE_MANAGE))return;handleUploadChunkDone();}, [](){if(!needPermission(SEC_PERM_FILE_MANAGE))return;handleUploadChunk();});
+  webServer.on("/upload-finish", HTTP_POST, [](){if(!needPermission(SEC_PERM_FILE_MANAGE))return;handleUploadFinish();});
+  webServer.on("/upload-cancel", HTTP_POST, [](){if(!needPermission(SEC_PERM_FILE_MANAGE))return;handleUploadCancel();});
+  webServer.on("/seek", HTTP_GET, [](){if(!needPermission(SEC_PERM_AUDIO))return;handleSeekLocked();});
+  webServer.on("/api/list", HTTP_GET, [](){if(!needPermission(SEC_PERM_FILE_READ))return;handleApiList();});
   webServer.on("/cover", HTTP_GET, handleCoverArtLocked);
   webServer.on("/relay/names", HTTP_POST, [](){if(!needAdmin())return;handleRelayNamesPostLocked();});
-  webServer.on("/download", HTTP_GET, handleDownloadLocked);
-  webServer.on("/rename", HTTP_GET, handleRenameLocked);
-  webServer.on("/copy", HTTP_GET, handleCopyLocked);
-  webServer.on("/move", HTTP_GET, handleMoveLocked);
-  webServer.on("/mkdir", HTTP_GET, handleMakeFolderLocked);
-  webServer.on("/rmdir", HTTP_GET, handleRemoveFolderLocked);
-  webServer.on("/alarm/add", HTTP_POST, handleAlarmAddLocked);
-  webServer.on("/alarm/edit", HTTP_POST, handleAlarmAddLocked);
-  webServer.on("/alarm/delete", HTTP_POST, handleAlarmDeleteLocked);
-  webServer.on("/alarm/toggle", HTTP_POST, handleAlarmToggleLocked);
-  webServer.on("/alarm/rename", HTTP_POST, handleAlarmRenameLocked);
+  webServer.on("/download", HTTP_GET, [](){if(!needPermission(SEC_PERM_FILE_READ))return;handleDownloadLocked();});
+  webServer.on("/rename", HTTP_GET, [](){if(!needPermission(SEC_PERM_FILE_MANAGE))return;handleRenameLocked();});
+  webServer.on("/copy", HTTP_GET, [](){if(!needPermission(SEC_PERM_FILE_MANAGE))return;handleCopyLocked();});
+  webServer.on("/move", HTTP_GET, [](){if(!needPermission(SEC_PERM_FILE_MANAGE))return;handleMoveLocked();});
+  webServer.on("/mkdir", HTTP_GET, [](){if(!needPermission(SEC_PERM_FILE_MANAGE))return;handleMakeFolderLocked();});
+  webServer.on("/rmdir", HTTP_GET, [](){if(!needPermission(SEC_PERM_FILE_MANAGE))return;handleRemoveFolderLocked();});
+  webServer.on("/alarm/add", HTTP_POST, [](){if(!needPermission(SEC_PERM_ALARMS))return;handleAlarmAddLocked();});
+  webServer.on("/alarm/edit", HTTP_POST, [](){if(!needPermission(SEC_PERM_ALARMS))return;handleAlarmAddLocked();});
+  webServer.on("/alarm/delete", HTTP_POST, [](){if(!needPermission(SEC_PERM_ALARMS))return;handleAlarmDeleteLocked();});
+  webServer.on("/alarm/toggle", HTTP_POST, [](){if(!needPermission(SEC_PERM_ALARMS))return;handleAlarmToggleLocked();});
+  webServer.on("/alarm/rename", HTTP_POST, [](){if(!needPermission(SEC_PERM_ALARMS))return;handleAlarmRenameLocked();});
   webServer.onNotFound(handleNotFound);
 
   webServer.begin();
