@@ -1696,6 +1696,74 @@ select{border-color:#c9bea4!important;color-scheme:light}
 .admin-row{background:#f7f7f5!important;color:#34332f!important;border:1px solid #e6e4de!important}.admin-row .small{color:#66645e!important}.security-list-member{background:#f7f7f5!important;color:#34332f!important;border:1px solid #e6e4de!important}.security-list-member .small{color:#66645e!important}.header-transport{width:38px;height:38px;min-width:38px;max-width:38px;flex:0 0 38px;aspect-ratio:1/1;box-sizing:border-box;padding:0;border-radius:50%!important;font-weight:800;line-height:1;display:inline-flex;align-items:center;justify-content:center;border:1px solid #e4e2dc;background:#fff;color:#34332f}.top-title-line{display:flex;align-items:center;gap:10px}.security-filter-row{display:flex;flex-wrap:wrap;gap:14px;margin:12px 0}.security-filter-row label{display:flex;align-items:center;gap:8px}.security-filter-row input{margin:0}.admin-row{background:#f7f7f5!important;color:#34332f!important;border:1px solid #e6e4de!important;border-radius:12px;padding:10px}.admin-row .small{color:#66645e!important}.file-menu{position:relative;display:inline-block}.file-menu summary{cursor:pointer;list-style:none;width:36px;height:36px;display:grid;place-items:center;padding:0;border-radius:50%;background:#fff!important;color:#34332f!important;border:1px solid #e5e3dd!important;font-size:20px;line-height:1}.file-menu summary::-webkit-details-marker{display:none}.file-actions{position:absolute;z-index:20;inset-inline-end:0;top:calc(100% + 5px);min-width:180px;padding:8px;background:#fff!important;color:#34332f!important;border:1px solid #e5e3dd!important;border-radius:12px;box-shadow:0 8px 24px rgba(20,20,20,.14);gap:4px}.file-actions button{display:block;width:100%;margin:3px 0;text-align:right;background:#f7f7f5!important;color:#34332f!important;border:1px solid #eceae5!important;border-radius:9px}
 .toast.good{border-color:#319b65;background:#173d2b;color:#e9fff1}.toast.bad{border-color:#cf4545}.admin-row{background:#f4efdf!important;color:#514633!important;border:1px solid #d9cfb8!important}.admin-row .small{color:#766b59!important}#tabs{direction:rtl}#tabs a{direction:rtl}#tabs a i{height:24px;min-height:24px;line-height:24px;display:grid;place-items:center;align-self:center;margin:0;transform:none}#tabs a i svg{display:block;width:21px;height:21px}#tabs a span{display:block;line-height:1.25}
 .password-field{display:flex;align-items:stretch;gap:6px;width:100%}.password-field>input{flex:1;min-width:0}.password-visibility{flex:0 0 42px;min-width:42px;padding:0;border-radius:10px;background:#f7f7f5!important;color:#34332f!important;font-size:19px;line-height:1}.sec-wizard{width:min(92vw,440px);border:1px solid #d8cbb0;border-radius:18px;padding:22px;background:#fff;color:#302b22;box-shadow:0 18px 60px #0005}.sec-wizard::backdrop{background:#0008;backdrop-filter:blur(3px)}.sec-wizard h2{margin:0 0 12px;color:#514633}.sec-wizard .field{margin:12px 0}.sec-wizard input{width:100%;box-sizing:border-box}.sec-wizard form>button:last-child{margin-top:12px}.sec-wizard [hidden]{display:none!important}
+
+/* Final menu and alarm-relay palette corrections. */
+.file-actions,
+.alarm-actions {
+  background:#fff !important;
+  color:#302b22 !important;
+  border:1px solid #e6ddca !important;
+}
+.file-actions button,
+.file-actions button:not(.danger),
+.alarm-actions button {
+  color:#302b22 !important;
+  background:#f3eddf !important;
+  border:1px solid #e3d7bd !important;
+  text-shadow:none !important;
+}
+.file-actions button:hover:not(:disabled),
+.alarm-actions button:hover:not(:disabled) {
+  color:#211d16 !important;
+  background:#e9dfca !important;
+}
+#alarms #alarmform .modes label {
+  display:inline-flex;
+  align-items:center;
+  gap:7px;
+  padding:7px 10px;
+  border-radius:9px;
+  background:#f3eddf;
+  color:#302b22;
+  border:1px solid #e3d7bd;
+}
+#alarms #alarmform .modes input[type="checkbox"] {
+  background:#f3eddf !important;
+  border:1px solid #c9b991 !important;
+}
+#alarms #alarmform .modes input[type="checkbox"]:checked {
+  background:#319b65 !important;
+  border-color:#278653 !important;
+}
+#alarms #alarmform .modes input[type="checkbox"]:checked::before {
+  border-color:#fff !important;
+}
+.header-clock {
+  width:48px !important;
+  height:48px !important;
+  min-width:48px !important;
+  max-width:48px !important;
+  flex:0 0 48px !important;
+  font-size:15px !important;
+}
+#globalPlayPause.header-transport {
+  display:inline-flex !important;
+  align-items:center !important;
+  justify-content:center !important;
+  box-sizing:border-box !important;
+  width:48px !important;
+  height:48px !important;
+  min-width:48px !important;
+  max-width:48px !important;
+  min-height:48px !important;
+  max-height:48px !important;
+  flex:0 0 48px !important;
+  aspect-ratio:1 / 1 !important;
+  padding:0 !important;
+  border-radius:50% !important;
+  line-height:1 !important;
+}
+
 </style>
 </head>
 <body>
@@ -1951,7 +2019,7 @@ async function secRefresh(){try{const r=await fetch('/api/security/stations');if
  const saved=$('#secSavedDevices');saved.replaceChildren();if(!d.saved.length)saved.append(secNode('div','empty','هنوز دستگاهی ذخیره نشده است.'));
  d.saved.forEach(x=>{const row=secNode('div',x.admin?'item admin-row':'item'),info=secNode('div','nm');info.append(secNode('strong','',x.name||'بدون نام'),secNode('div','small muted',secTypeLabel(x.type)+' · '+x.mac+' · '+(x.connected?'متصل':'آفلاین')+(x.admin?' · مدیر':'')));row.append(info,secMenu(x.mac,Object.assign({},x,{known:true,adminCount:d.adminCount})));saved.append(row)});
  await secRefreshAdmin()}catch(e){$('#secConnected').replaceChildren(secNode('div','empty','دریافت فهرست دستگاه‌ها ناموفق بود.'))}}
-async function secRefreshAdmin(){const token=localStorage.getItem('padh_admin_token');$('#secPanel').hidden=!token;if(!token)return;try{const r=await secCall('/api/security/list');if(!r.ok)throw Error();const d=await r.json();const sr=await fetch('/api/security/stations');const sd=sr.ok?await sr.json():{stations:[]};const connected=new Set((sd.stations||[]).map(x=>x.mac));$('#secSSID').value=d.ssid||'';$('#secWhite').checked=!!d.whiteOn;$('#secBlack').checked=!!d.blackOn;$('#secLists').replaceChildren();for(const [kind,arr] of [['white',d.white],['black',d.black]]){const card=secNode('div','item');card.append(secNode('strong','',kind==='white'?'فهرست سفید':'فهرست سیاه'));arr.forEach(mac=>{const line=secNode('div','item security-list-member'),label=secNode('span','small',mac),menu=secMenu(mac,{known:false,connected:connected.has(mac),admin:false,adminCount:d.admins.length,listKind:kind}),actions=menu.querySelector('.file-actions');actions.append(secAction(kind==='white'?'انتقال به فهرست سیاه':'انتقال به فهرست سفید',async()=>{const target=kind==='white'?'black':'white';const q=await secCall('/api/security/mac',{mac,list:target,action:'add'});if(q.ok)secRefresh();else toast('انتقال به فهرست دیگر ناموفق بود',true)}),secAction('حذف از فهرست',async()=>{const q=await secCall('/api/security/mac',{mac,list:kind,action:'remove'});if(q.ok)secRefresh();else toast('حذف MAC ناموفق بود',true)}));line.append(label,menu);card.append(line)});$('#secLists').append(card)}$('#secAdmins').replaceChildren();d.admins.forEach(admin=>{const row=secNode('div','item admin-row'),label=[admin.name,admin.surname].filter(Boolean).join(' '),info=secNode('div','nm');info.append(secNode('strong','',label||'مدیر بدون نام'),secNode('div','small muted',admin.mac));row.append(info);if(d.admins.length>1){const menu=secNode('details','file-menu'),sum=secNode('summary','','⋮'),actions=secNode('div','file-actions');menu.append(sum,actions);actions.append(secAction('حذف از مدیران',async()=>{if(!confirm('این دستگاه از مدیران حذف شود؟'))return;const q=await secCall('/api/security/admin/delete',{mac:admin.mac});if(q.ok)secRefresh();else toast('حذف مدیر ناموفق بود',true)}));row.append(menu)}$('#secAdmins').append(row)})}catch(e){localStorage.removeItem('padh_admin_token');$('#secPanel').hidden=true;if(page==='settings'){location.hash='#connections';toast('نشست مدیریت منقضی شده است؛ دوباره وارد مدیریت شوید.',true)}}}
+async function secRefreshAdmin(){const token=localStorage.getItem('padh_admin_token');$('#secPanel').hidden=!token;if(!token)return;try{const r=await secCall('/api/security/list');if(!r.ok)throw Error();const d=await r.json();const sr=await fetch('/api/security/stations');const sd=sr.ok?await sr.json():{stations:[]};const connected=new Set((sd.stations||[]).map(x=>x.mac));$('#secSSID').value=d.ssid||'';$('#secWhite').checked=!!d.whiteOn;$('#secBlack').checked=!!d.blackOn;$('#secLists').replaceChildren();for(const [kind,arr] of [['white',d.white],['black',d.black]]){const card=secNode('div','item');card.append(secNode('strong','',kind==='white'?'فهرست سفید':'فهرست سیاه'));arr.forEach(mac=>{const line=secNode('div','item security-list-member'),label=secNode('span','small',mac),menu=secMenu(mac,{known:false,connected:connected.has(mac),admin:false,adminCount:d.admins.length,listKind:kind}),actions=menu.querySelector('.file-actions');actions.append(secAction(kind==='white'?'انتقال به فهرست سیاه':'انتقال به فهرست سفید',async()=>{const target=kind==='white'?'black':'white';const q=await secCall('/api/security/mac',{mac,list:target,action:'add'});if(q.ok)secRefresh();else toast('انتقال به فهرست دیگر ناموفق بود',true)}),secAction('حذف از فهرست',async()=>{const q=await secCall('/api/security/mac',{mac,list:kind,action:'remove'});if(q.ok)secRefresh();else toast('حذف MAC ناموفق بود',true)}));line.append(label,menu);card.append(line)});$('#secLists').append(card)}$('#secAdmins').replaceChildren();d.admins.forEach(admin=>{const row=secNode('div','item admin-row'),label=[admin.name,admin.surname].filter(Boolean).join(' '),info=secNode('div','nm');info.append(secNode('strong','',label||'مدیر بدون نام'),secNode('div','small muted',admin.mac));row.append(info);if(d.admins.length>1){const menu=secNode('details','file-menu'),sum=secNode('summary','','⋮'),actions=secNode('div','file-actions');menu.append(sum,actions);actions.append(secAction('حذف از مدیران',async()=>{if(!confirm('این دستگاه از مدیران حذف شود؟'))return;const q=await secCall('/api/security/admin/delete',{mac:admin.mac});if(q.ok)secRefresh();else toast('حذف مدیر ناموفق بود',true)}));row.append(menu)}$('#secAdmins').append(row)})}catch(e){localStorage.removeItem('padh_admin_token');$('#secPanel').hidden=true;$('#secAdminHint').textContent='نشست مدیریت فعال نیست. برای بازیابی دسترسی، در فهرست دستگاه‌های متصل، منوی سه‌نقطه دستگاهی را که قبلاً مدیر شده باز کنید و «ورود به‌عنوان مدیر» را بزنید. تا پیش از ورود مدیر، ویرایش نام، تنظیمات Wi-Fi و فهرست‌های سفید و سیاه قفل می‌مانند.';if(page==='settings'){location.hash='#connections';toast('نشست مدیریت منقضی شده است؛ از منوی دستگاه مدیر دوباره وارد شوید.',true)}else toast('نشست مدیریت فعال نیست؛ برای ویرایش دستگاه‌ها ابتدا از منوی سه‌نقطه دستگاه مدیر وارد شوید.',true)}}
 $('#secRefreshBtn')?.addEventListener('click',secRefresh);
 $('#secSaveWifi')?.addEventListener('click',async()=>{const b=$('#secSaveWifi'),old=b.textContent,ssid=$('#secSSID').value.trim(),pw=$('#secWifiPw').value;b.disabled=true;b.textContent='در حال ذخیره…';try{const r=await secCall('/api/security/wifi',{ssid,password:pw});const v=await r.json();if(!r.ok||!v.ok)throw Error(v.error||'save_failed');$('#secWifiPw').value='';toast('نام و رمز جدید ذخیره شد. پس از چند ثانیه شبکه با مشخصات جدید بالا می‌آید؛ فقط در صورت تغییر نام یا رمز، دوباره به شبکه متصل شوید.')}catch(e){toast(e.message==='save_failed'?'ذخیره در حافظه داخلی ESP32 ناموفق بود.':'ذخیره Wi-Fi ناموفق بود؛ نام شبکه و رمز را بررسی کنید.',true)}finally{b.disabled=false;b.textContent=old}});
 $('#secWhite')?.addEventListener('change',async e=>{try{const r=await secCall('/api/security/filter',{mode:'white',enabled:e.target.checked?'1':'0'});if(!r.ok)throw Error();$('#secBlack').checked=false;secRefresh()}catch(x){e.target.checked=false;toast('فعال‌سازی فهرست سفید ناموفق بود',true)}});
