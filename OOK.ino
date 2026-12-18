@@ -907,7 +907,7 @@ String currentMinuteKey(struct tm& t)
 bool validAlarmRecord(const AlarmItem& a)
 {
   if (!a.id || !a.name.length() || !validTimeString(a.time)) return false;
-  if (a.relayMask && (!validTimeString(a.endTime) || a.endTime == a.time)) return false;
+  if (a.relayMask && (!validTimeString(a.endTime) || timeSecondsOfDay(a.endTime)==timeSecondsOfDay(a.time))) return false;
   if (!a.file.length() && !a.relayMask) return false;
   if (a.file.length() && (!safePath(a.file) || !isMP3(a.file))) return false;
   if (a.date.length() && !validDateString(a.date)) return false;
@@ -966,7 +966,7 @@ int saturdayIndexFromDate(int y,int m,int d){DateTime dt(y,m,d,0,0,0);return ((i
 
 bool schedulesOverlap(const AlarmItem& a,const AlarmItem& b)
 {
-  if(a.time!=b.time)return false;
+  if(timeSecondsOfDay(a.time)!=timeSecondsOfDay(b.time))return false;
   if(a.date.length()&&b.date.length())return a.date==b.date;
   if(a.date.length()&&!b.date.length()){int y=a.date.substring(0,4).toInt(),m=a.date.substring(5,7).toInt(),d=a.date.substring(8,10).toInt();return (b.daysMask&(1U<<saturdayIndexFromDate(y,m,d)))!=0;}
   if(!a.date.length()&&b.date.length())return schedulesOverlap(b,a);
@@ -1998,7 +1998,7 @@ function req(path,o={},ms=7000){const run=()=>{const c=new AbortController(),t=s
 function toast(m,bad=false){const t=h('div',{class:'toast '+(bad?'bad':'good')},m);$('#toasts').append(t);setTimeout(()=>t.remove(),3200)}
 function setConn(ok,msg){for(const s of ['#conn','#conn2']){const c=$(s);if(c){c.textContent=msg;c.className='pill '+(ok?'ok':'bad')}}}
 function selectedClockFormat(){return $('#clockFormat')?.value||'24'}
-function formatClockTime(value){const m=String(value||'').match(/^(\\d{2}):(\\d{2})(?::(\\d{2}))?$/);if(!m)return value||'—';let h=Number(m[1]),minute=m[2],second=m[3]||'00';if(selectedClockFormat()==='12'){const ap=h>=12?'PM':'AM';h=h%12||12;return String(h).padStart(2,'0')+':'+minute+':'+second+' '+ap}return String(h).padStart(2,'0')+':'+minute+':'+second}
+function formatClockTime(value){const m=String(value||'').match(/^(\d{2}):(\d{2})(?::(\d{2}))?$/);if(!m)return value||'—';let h=Number(m[1]),minute=m[2],second=m[3]||'00';if(selectedClockFormat()==='12'){const ap=h>=12?'PM':'AM';h=h%12||12;return String(h).padStart(2,'0')+':'+minute+':'+second+' '+ap}return String(h).padStart(2,'0')+':'+minute+':'+second}
 function tmText(){if(!TM)return tmOK===false?'ساعت دستگاه در دسترس نیست':'نامشخص';const d=new Date(Date.UTC(TM.y,TM.m-1,TM.d,TM.h,TM.i,TM.s||0));return new Intl.DateTimeFormat('fa-IR-u-ca-persian',{dateStyle:'full',timeZone:'UTC'}).format(d)+' · '+formatClockTime(String(TM.h).padStart(2,'0')+':'+String(TM.i).padStart(2,'0')+':'+String(TM.s||0).padStart(2,'0'))}
 function updateHeaderClock(){
  const el=$('#headerClock');if(!el)return;
@@ -3107,7 +3107,7 @@ void handleApiTime()
     int h=webServer.arg("h").toInt(),mi=webServer.arg("i").toInt(),se=webServer.arg("s").toInt();
     String date=String(y)+"-"+(mo<10?"0":"")+String(mo)+"-"+(d<10?"0":"")+String(d);
     if(!validDateString(date)||h<0||h>23||mi<0||mi>59||se<0||se>59){
-      webServer.send(400,"application/json","{\\"ok\\":false,\\"error\\":\\"invalid_datetime\\"}");return;
+      webServer.send(400,"application/json","{\"ok\":false,\"error\":\"invalid_datetime\"}");return;
     }
     DateTime dt((uint16_t)y,(uint8_t)mo,(uint8_t)d,(uint8_t)h,(uint8_t)mi,(uint8_t)se);
     if(rtcAvailable)rtc.adjust(dt);
@@ -3120,13 +3120,13 @@ void handleApiTime()
   }else{
     struct tm nowFields;
     if(!getClockFields(nowFields)){
-      webServer.send(503,"application/json","{\\"ok\\":false,\\"source\\":\\"clock_invalid\\"}");return;
+      webServer.send(503,"application/json","{\"ok\":false,\"source\":\"clock_invalid\"}");return;
     }
     dt=DateTime(nowFields.tm_year+1900,nowFields.tm_mon+1,nowFields.tm_mday,
       nowFields.tm_hour,nowFields.tm_min,nowFields.tm_sec);
   }
   char b[180];
-  snprintf(b,sizeof(b),"{\\"y\\":%d,\\"m\\":%d,\\"d\\":%d,\\"h\\":%d,\\"i\\":%d,\\"s\\":%d,\\"dow\\":%d,\\"source\\":\\"%s\\"}",
+  snprintf(b,sizeof(b),"{\"y\":%d,\"m\":%d,\"d\":%d,\"h\":%d,\"i\":%d,\"s\":%d,\"dow\":%d,\"source\":\"%s\"}",
     dt.year(),dt.month(),dt.day(),dt.hour(),dt.minute(),dt.second(),
     (dt.dayOfTheWeek()+1)%7,rtcAvailable?"rtc":"system");
   webServer.sendHeader("Cache-Control","no-store");webServer.send(200,"application/json",b);
