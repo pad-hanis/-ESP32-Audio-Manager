@@ -442,7 +442,7 @@ RTC_DS3231 rtc;
 bool rtcAvailable = false;
 bool clockValid = false;
 String webNotice = "";
-String lastSchedulerMinute = "";
+String lastSchedulerSecond = "";
 uint32_t lastAlarmPollMs = 0;
 
 
@@ -878,7 +878,7 @@ void setSystemClockFromDateTime(const DateTime& dt)
 {
   // Treat the entered wall-clock fields as the device's wall clock (no Internet/NTP required).
   struct timeval tv; tv.tv_sec=(time_t)dt.unixtime(); tv.tv_usec=0;
-  settimeofday(&tv, nullptr); clockValid=true; lastSchedulerMinute="";
+  settimeofday(&tv, nullptr); clockValid=true; lastSchedulerSecond="";
 }
 
 bool getClockFields(struct tm& out)
@@ -902,7 +902,7 @@ String clockText()
   return String(b);
 }
 
-String currentMinuteKey(struct tm& t)
+String currentSecondKey(struct tm& t)
 {
   char b[21]; snprintf(b,sizeof(b),"%04d-%02d-%02dT%02d:%02d:%02d",
     t.tm_year+1900,t.tm_mon+1,t.tm_mday,t.tm_hour,t.tm_min,t.tm_sec);
@@ -1191,9 +1191,9 @@ void checkAlarms()
   struct tm t;
   if(!getClockFields(t))return;
   if(alarmMutex && xSemaphoreTake(alarmMutex,0)!=pdTRUE)return;
-  String key=currentMinuteKey(t);
-  if(key==lastSchedulerMinute){if(alarmMutex)xSemaphoreGive(alarmMutex);return;}
-  lastSchedulerMinute=key;
+  String key=currentSecondKey(t);
+  if(key==lastSchedulerSecond){if(alarmMutex)xSemaphoreGive(alarmMutex);return;}
+  lastSchedulerSecond=key;
   String today=dateKey(t.tm_year+1900,t.tm_mon+1,t.tm_mday);
   int dow=(t.tm_wday+1)%7;
   AlarmItem toPlay;
@@ -3893,7 +3893,7 @@ static bool performFactoryReset(){
   bool alarmLocked=false;
   if(alarmMutex){if(xSemaphoreTake(alarmMutex,pdMS_TO_TICKS(1200))!=pdTRUE){if(sdLocked)xSemaphoreGive(sdMutex);return false;}alarmLocked=true;}
   if(sdReady){const char* files[]={"/eq.cfg","/relay_names.cfg","/relay_names.tmp","/relay_names.bak",ALARM_DATA_PATH,ALARM_TEMP_PATH,ALARM_BACKUP_PATH};for(const char* f:files)if(SD.exists(f))SD.remove(f);}
-  alarmCount=0;nextAlarmId=1;lastSchedulerMinute="";alarmPlaybackActive=false;alarmRepeatsRemaining=0;activeAlarmId=0;
+  alarmCount=0;nextAlarmId=1;lastSchedulerSecond="";alarmPlaybackActive=false;alarmRepeatsRemaining=0;activeAlarmId=0;
   if(alarmLocked)xSemaphoreGive(alarmMutex);
   if(sdLocked)xSemaphoreGive(sdMutex);
 
