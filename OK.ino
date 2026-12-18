@@ -27,8 +27,21 @@ struct AudioCommand;
 // ============================================================
 
 #define TFT_ROTATION 1
+#define TFT_BL_PIN 2
+#define TFT_DEFAULT_BRIGHTNESS 180
+#define TFT_DEFAULT_TIMEOUT_MIN 5
 
 TFT_eSPI tft = TFT_eSPI();
+Preferences displayPrefs;
+uint8_t displayBrightness=TFT_DEFAULT_BRIGHTNESS;
+bool displayAlwaysOn=false, displayIsAwake=true, displayNeedsRedraw=false;
+uint16_t displayTimeoutMinutes=TFT_DEFAULT_TIMEOUT_MIN;
+uint32_t displayLastActivityMs=0;
+void applyTftBrightness(uint8_t v){displayBrightness=constrain(v,5,255);analogWrite(TFT_BL_PIN,displayIsAwake?displayBrightness:0);}
+void wakeTftDisplay(){displayLastActivityMs=millis();if(!displayIsAwake){displayIsAwake=true;tft.writecommand(TFT_DISPON);applyTftBrightness(displayBrightness);displayNeedsRedraw=true;}}
+void serviceTftPower(){if(displayAlwaysOn||!displayTimeoutMinutes||!displayIsAwake)return;if((uint32_t)(millis()-displayLastActivityMs)>=(uint32_t)displayTimeoutMinutes*60000UL){displayIsAwake=false;analogWrite(TFT_BL_PIN,0);tft.writecommand(TFT_DISPOFF);}}
+void loadDisplaySettings(){if(!displayPrefs.begin("padhdisp",true))return;displayBrightness=constrain(displayPrefs.getUChar("bright",TFT_DEFAULT_BRIGHTNESS),5,255);displayAlwaysOn=displayPrefs.getBool("always",false);displayTimeoutMinutes=constrain(displayPrefs.getUShort("timeout",TFT_DEFAULT_TIMEOUT_MIN),1,120);displayPrefs.end();}
+bool saveDisplaySettings(){if(!displayPrefs.begin("padhdisp",false))return false;displayPrefs.putUChar("bright",displayBrightness);displayPrefs.putBool("always",displayAlwaysOn);displayPrefs.putUShort("timeout",displayTimeoutMinutes);displayPrefs.end();return true;}
 
 // ============================================================
 // WIFI ACCESS POINT
@@ -188,8 +201,8 @@ bool audioRecoveryStartInProgress = false;
 // Joystick calibration and hysteresis. The stick must move clearly away from
 // center before an action is triggered, and return near center before re-arming.
 int joyCenterX=2048, joyCenterY=2048;
-const int JOY_ACTIVATE_DELTA = 900; // require a clear deflection; logs showed false triggers near 650
-const int JOY_RELEASE_DELTA  = 400; // neutral window for re-arming
+const int JOY_ACTIVATE_DELTA = 1100; // آستانه تشخیص حرکت عمدی
+const int JOY_RELEASE_DELTA  = 520;  // hysteresis برای بازآماده‌سازی فرمان
 const uint32_t JOY_SAMPLE_INTERVAL_MS = 25;
 const uint32_t JOY_NEUTRAL_STABLE_MS = 250;
 const uint32_t JOY_DIRECTION_STABLE_MS = 100;
@@ -1422,7 +1435,7 @@ input[type=range].volume-range{appearance:none;height:8px;border-radius:99px;bac
   <section id="settings" class="pg">
     <article class="card"><h2>اطلاعات دستگاه</h2><dl id="sinfo" class="sys"></dl></article>
      <article class="card"><h2>نام‌گذاری ۸ رله</h2><form id="relaynames" class="formrow"><div class="field"><label>نام رله ۱</label><input name="relayName0" maxlength="32" required></div><div class="field"><label>نام رله ۲</label><input name="relayName1" maxlength="32" required></div><div class="field"><label>نام رله ۳</label><input name="relayName2" maxlength="32" required></div><div class="field"><label>نام رله ۴</label><input name="relayName3" maxlength="32" required></div><div class="field"><label>نام رله ۵</label><input name="relayName4" maxlength="32" required></div><div class="field"><label>نام رله ۶</label><input name="relayName5" maxlength="32" required></div><div class="field"><label>نام رله ۷</label><input name="relayName6" maxlength="32" required></div><div class="field"><label>نام رله ۸</label><input name="relayName7" maxlength="32" required></div><button class="primary" type="submit">ذخیره نام رله‌ها</button></form><p class="note">PCF8574 با آدرس 0x20، باس مستقل GPIO16 و GPIO17، خروجی active-low.</p></article>
-    <article class="card"><h2>کنترل جوی‌استیک</h2><p class="note">برای هر فرمان یک عملکرد انتخاب کن؛ عملکردهای فعال تکراری نیستند. با غیرفعال‌کردن یک فرمان، عملکرد آزادشده دوباره در فهرست فرمان‌های دیگر ظاهر می‌شود. چهار کلیک برای ورود/خروج از صفحهٔ رله‌ها ثابت است. تنظیمات در حافظهٔ داخلی ESP32 ذخیره می‌شوند.</p><div id="joyMap" class="list"><div class="empty">در حال خواندن تنظیمات جوی‌استیک…</div></div><p class="note">GPIO34 و GPIO35 و کلید GPIO4 بدون تغییر باقی می‌مانند.</p></article>
+    <article class="card"><h2>تنظیمات نمایشگر</h2><p class="note">روشنایی بک‌لایت از GPIO2 (D2) کنترل می‌شود. کنتراست مستقل در درایور فعلی پشتیبانی نمی‌شود.</p><div class="field"><label for="displayBrightness">روشنایی: <strong id="displayBrightnessValue">۷۱٪</strong></label><input id="displayBrightness" type="range" min="5" max="255" value="180"></div><div class="field"><label><input id="displayAlways" type="checkbox"> همیشه روشن (Always On)</label></div><div class="field"><label for="displayTimeout">خاموشی خودکار پس از (دقیقه)</label><select id="displayTimeout"><option value="1">۱ دقیقه</option><option value="2">۲ دقیقه</option><option value="5" selected>۵ دقیقه</option><option value="10">۱۰ دقیقه</option><option value="15">۱۵ دقیقه</option><option value="30">۳۰ دقیقه</option><option value="60">۶۰ دقیقه</option><option value="120">۱۲۰ دقیقه</option></select></div><button id="saveDisplay" class="primary" type="button">ذخیره تنظیمات نمایشگر</button><p class="note" id="displayNote">تایمر با فعالیت معتبر جوی‌استیک بازنشانی می‌شود.</p></article><article class="card"><h2>کنترل جوی‌استیک</h2><p class="note">برای هر فرمان یک عملکرد انتخاب کن؛ عملکردهای فعال تکراری نیستند. با غیرفعال‌کردن یک فرمان، عملکرد آزادشده دوباره در فهرست فرمان‌های دیگر ظاهر می‌شود. چهار کلیک برای ورود/خروج از صفحهٔ رله‌ها ثابت است. تنظیمات در حافظهٔ داخلی ESP32 ذخیره می‌شوند.</p><div id="joyMap" class="list"><div class="empty">در حال خواندن تنظیمات جوی‌استیک…</div></div><p class="note">GPIO34 و GPIO35 و کلید GPIO4 بدون تغییر باقی می‌مانند.</p></article>
     <article class="card"><h2>تنظیم سریع</h2><p class="muted small">این عمل صدا را روی ۲۵٪ تنظیم می‌کند و حالت پخش را به «یک‌بار» برمی‌گرداند.</p><button id="reset" class="primary">بازگردانی تنظیم پخش</button></article>
   </section>
   <div class="footnote">PADHANIS AUDIO · ESP32 LOCAL WEB INTERFACE</div>
@@ -1480,6 +1493,9 @@ function renderSettings(){const dl=$('#sinfo');dl.replaceChildren();const row=(k
 const JOY_GESTURES=['حرکت به بالا','حرکت به پایین','حرکت به چپ','حرکت به راست','یک‌بار کلیک'];
 const JOY_ACTIONS=[['off','غیرفعال'],['prev','آهنگ قبلی'],['next','آهنگ بعدی'],['voldown','کاهش صدا'],['volup','افزایش صدا'],['toggle','پخش / مکث'],['stop','توقف']];
 let joyMapValues=['prev','next','voldown','volup','toggle'];
+async function loadDisplaySettings(){try{const r=await req('/api/display');if(!r.ok)throw Error();const d=await r.json();$('#displayBrightness').value=d.brightness;$('#displayBrightnessValue').textContent=fa(Math.round(d.brightness*100/255))+'٪';$('#displayAlways').checked=!!d.always;$('#displayTimeout').value=String(d.timeout);$('#displayNote').textContent='بک‌لایت GPIO'+d.backPin+' فعال است؛ کنتراست مستقل پشتیبانی نمی‌شود.'}catch(_){$('#displayNote').textContent='خواندن تنظیمات نمایشگر ناموفق بود.'}}
+$('#displayBrightness').addEventListener('input',e=>$('#displayBrightnessValue').textContent=fa(Math.round(Number(e.target.value)*100/255))+'٪');
+$('#saveDisplay').addEventListener('click',async()=>{const body=new URLSearchParams({brightness:$('#displayBrightness').value,always:$('#displayAlways').checked?'1':'0',timeout:$('#displayTimeout').value});try{const r=await req('/api/display',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body});if(!r.ok)throw Error();toast('تنظیمات نمایشگر ذخیره شد');await loadDisplaySettings()}catch(_){toast('ذخیره تنظیمات نمایشگر ناموفق بود',true)}});
 async function loadJoyMap(){try{const r=await req('/api/joystick');if(!r.ok)throw Error();const j=await r.json();if(Array.isArray(j.map)&&j.map.length===5)joyMapValues=j.map;renderJoyMap()}catch(_){renderJoyMap();toast('خواندن تنظیمات جوی‌استیک ناموفق بود',true)}}
 function renderJoyMap(){const host=$('#joyMap');if(!host)return;host.replaceChildren();JOY_GESTURES.forEach((g,i)=>{const row=h('div',{class:'item'});row.append(h('span',{class:'nm'},g));const sel=h('select',{'aria-label':g});const used=joyMapValues.filter((v,n)=>n!==i&&v!=='off');JOY_ACTIONS.forEach(([v,label])=>{if(v==='off'||!used.includes(v)||joyMapValues[i]===v){const o=h('option',{value:v},label);if(joyMapValues[i]===v)o.selected=true;sel.append(o)}});sel.addEventListener('change',async()=>{const old=[...joyMapValues];joyMapValues[i]=sel.value;const body=new URLSearchParams();joyMapValues.forEach((v,n)=>body.set('g'+n,v));try{const r=await req('/api/joystick',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body});if(!r.ok)throw Error();toast('تنظیم جوی‌استیک در حافظه داخلی ESP32 ذخیره شد');renderJoyMap()}catch(_){joyMapValues=old;renderJoyMap();toast('ذخیره تنظیمات جوی‌استیک ناموفق بود',true)}});row.append(sel);host.append(row)});const relay=h('div',{class:'item'});relay.append(h('span',{class:'nm'},'چهار بار کلیک'));relay.append(h('strong',{},'ورود / خروج از صفحه رله‌ها'));host.append(relay)}
 
@@ -1488,7 +1504,7 @@ let seekTimer=null;const seekRequest=async p=>{try{const r=await req('/seek?p='+
 $('#reset').addEventListener('click',async()=>{if(!confirm('بلندی صدا روی ۲۵٪ و حالت پخش روی «یک‌بار» تنظیم شود؟'))return;await act('/volume?v=25');await act('/mode?m=once')});
 function applySectionLocks(){[['seekEnable',['homeSeekbar','seekbar']],['volumeEnable',['vol','pvol']],['relayEnable',['quickRelays']],['eqLock',['eqbass','eqmid','eqtreble','eqreset']]].forEach(([id,ids])=>{const c=$('#'+id);ids.forEach(x=>{const e=$('#'+x);if(e){e.disabled=!!(c&&!c.checked);if(x==='quickRelays')e.classList.toggle('section-disabled',!!(c&&!c.checked));}})});}
 ['seekEnable','volumeEnable','relayEnable','eqLock'].forEach(id=>{const el=$('#'+id);if(el){const saved=localStorage.getItem('padhanis_'+id);if(saved!==null)el.checked=saved==='1';el.addEventListener('change',()=>{localStorage.setItem('padhanis_'+id,el.checked?'1':'0');applySectionLocks();});}});
-function route(){page=(location.hash||'#home').slice(1);if(!$('#'+page))page='home';$$('.pg').forEach(s=>s.classList.toggle('on',s.id===page));$$('#tabs a').forEach(a=>{const on=a.getAttribute('href')==='#'+page;a.classList.toggle('on',on);if(on)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});const names={home:'داشبورد',player:'پخش موسیقی',alarms:'زنگ‌ها و برنامه‌ها',files:'مدیریت کارت حافظه',today:'برنامه امروز',settings:'تنظیمات'};$('#pagetitle').textContent=names[page]||names.home;if(page==='home'){loadRelayNames()}else if(page==='alarms'){loadAlarms();loadAlarmFiles();loadTime();loadRelayNames()}else if(page==='player'){loadFiles()}else if(page==='files')loadFiles();else if(page==='today')renderToday();else if(page==='settings'){renderSettings();loadRelayNames();loadJoyMap()}}
+function route(){page=(location.hash||'#home').slice(1);if(!$('#'+page))page='home';$$('.pg').forEach(s=>s.classList.toggle('on',s.id===page));$$('#tabs a').forEach(a=>{const on=a.getAttribute('href')==='#'+page;a.classList.toggle('on',on);if(on)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});const names={home:'داشبورد',player:'پخش موسیقی',alarms:'زنگ‌ها و برنامه‌ها',files:'مدیریت کارت حافظه',today:'برنامه امروز',settings:'تنظیمات'};$('#pagetitle').textContent=names[page]||names.home;if(page==='home'){loadRelayNames()}else if(page==='alarms'){loadAlarms();loadAlarmFiles();loadTime();loadRelayNames()}else if(page==='player'){loadFiles()}else if(page==='files')loadFiles();else if(page==='today')renderToday();else if(page==='settings'){renderSettings();loadRelayNames();loadJoyMap();loadDisplaySettings()}}
 addEventListener('hashchange',route);document.addEventListener('visibilitychange',()=>{if(!document.hidden)status()});setInterval(()=>{if(!busy&&!document.hidden)status()},4000);setInterval(()=>{if(!busy&&!document.hidden&&tmOK!==false)loadTime()},30000);(async()=>{await status();await loadTime();route()})();
 </script>
 </body>
@@ -2397,6 +2413,18 @@ void handleManualRelay()
   webServer.send(202,"application/json","{\"ok\":true}");
 }
 
+void handleApiDisplaySettings(){
+  if(webServer.method()==HTTP_POST){uint8_t oldB=displayBrightness;bool oldA=displayAlwaysOn;uint16_t oldT=displayTimeoutMinutes;
+    if(webServer.hasArg("brightness"))displayBrightness=constrain(webServer.arg("brightness").toInt(),5,255);
+    if(webServer.hasArg("always"))displayAlwaysOn=(webServer.arg("always")=="1");
+    if(webServer.hasArg("timeout"))displayTimeoutMinutes=constrain(webServer.arg("timeout").toInt(),1,120);
+    if(!saveDisplaySettings()){displayBrightness=oldB;displayAlwaysOn=oldA;displayTimeoutMinutes=oldT;webServer.send(500,"application/json","{\"ok\":false}");return;}
+    wakeTftDisplay();applyTftBrightness(displayBrightness);
+  }
+  String j="{\"ok\":true,\"brightness\":"+String(displayBrightness)+",\"always\":"+String(displayAlwaysOn?"true":"false")+",\"timeout\":"+String(displayTimeoutMinutes)+",\"contrastSupported\":false,\"backPin\":"+String(TFT_BL_PIN)+"}";
+  webServer.sendHeader("Cache-Control","no-store");webServer.send(200,"application/json; charset=utf-8",j);
+}
+
 void handleApiStatus()
 {
   String j = "{\"playing\":" + String(playing ? "true" : "false") +
@@ -2550,6 +2578,9 @@ void handleNotFound()
 
 void setupTft()
 {
+  pinMode(TFT_BL_PIN,OUTPUT);
+  analogWrite(TFT_BL_PIN,0);
+  loadDisplaySettings();
   tft.init();
 
   tft.setRotation(
@@ -2563,9 +2594,8 @@ void setupTft()
     true
   );
 
-  tft.fillScreen(
-    TFT_BLACK
-  );
+  displayIsAwake=true;displayLastActivityMs=millis();applyTftBrightness(displayBrightness);
+  tft.fillScreen(TFT_BLACK);
 
   Serial.print(
     "[TFT] READY: "
@@ -2579,10 +2609,8 @@ void setupTft()
     " x "
   );
 
-  Serial.println(
-    tft.height()
-  );
-  Serial.printf("[TFT] UI target 240x280, X offset +20; actual=%dx%d\n",tft.width(),tft.height());
+  Serial.println(tft.height());
+  Serial.printf("[TFT] actual=%dx%d | BL GPIO%d | brightness=%u\n",tft.width(),tft.height(),TFT_BL_PIN,displayBrightness);
 }
 
 // ============================================================
@@ -2642,6 +2670,8 @@ void setupWebServer()
   webServer.on("/speed", HTTP_GET, handlePlaybackSpeed);
   webServer.on("/relay/manual", HTTP_GET, handleManualRelay);
   webServer.on("/api/status", HTTP_GET, handleApiStatus);
+  webServer.on("/api/display", HTTP_GET, handleApiDisplaySettings);
+  webServer.on("/api/display", HTTP_POST, handleApiDisplaySettings);
   webServer.on("/api/joystick", HTTP_GET, handleApiJoystickLocked);
   webServer.on("/api/joystick", HTTP_POST, handleApiJoystickLocked);
   webServer.on("/api/time", HTTP_GET, handleApiTime);
@@ -2733,9 +2763,9 @@ const uint32_t JOY_SINGLE_CLICK_DELAY_MS=800;
 uint32_t joyFirstClickMs=0;
 
 // TFT is 240x280. The usable layout starts 20 px to the right (positive X).
-static const int TFT_UI_X=40;
+static const int TFT_UI_X=30;
 static const int TFT_UI_W=220;
-static const int TFT_UI_H=300;
+static const int TFT_UI_H=240;
 static bool tftMusicFrameReady=false, tftRelayFrameReady=false;
 static String tftCachedTrack="";
 static int tftCachedStatus=-1, tftCachedVolume=-1, tftCachedTrackNo=-1;
@@ -2777,8 +2807,11 @@ void drawMusicTftScreen(bool force=false){
   if(!force&&tftMusicFrameReady&&now-musicUiLastDraw<50)return;musicUiLastDraw=now;
   if(force||!tftMusicFrameReady)drawMusicStaticFrame();
   String title=getFileName(currentTrack);if(!title.length())title="No track selected";
-  int maxChars=20;if((int)title.length()>maxChars)title=title.substring(0,maxChars-1)+"~";
-  if(title!=tftCachedTrack){tft.fillRect(x+42,43,w-52,37,TFT_BLACK);tft.setTextColor(TFT_WHITE,TFT_BLACK);tft.setTextSize(2);tft.setCursor(x+46,54);tft.print(title);tftCachedTrack=title;}
+  static String marqueeSource="";static uint32_t marqueeStartMs=0,marqueeLastDrawMs=0;static int marqueeOffset=0;
+  const int titleX=x+46,titleY=54,titleW=w-58,titleH=24;tft.setTextSize(2);int titlePixelWidth=tft.textWidth(title);
+  if(title!=marqueeSource){marqueeSource=title;marqueeStartMs=now;marqueeLastDrawMs=0;marqueeOffset=0;tftCachedTrack="\x01";}
+  if(titlePixelWidth<=titleW){if(title!=tftCachedTrack){tft.fillRect(x+42,43,w-52,37,TFT_BLACK);tft.setTextColor(TFT_WHITE,TFT_BLACK);tft.setCursor(titleX,titleY);tft.print(title);tftCachedTrack=title;}}
+  else if(now-marqueeLastDrawMs>=55){marqueeLastDrawMs=now;const int travel=titlePixelWidth+36;marqueeOffset=(int)(((now-marqueeStartMs)/65UL)%((uint32_t)travel));tft.fillRect(x+42,43,w-52,37,TFT_BLACK);tft.setViewport(titleX,43,titleW,titleH);tft.setTextColor(TFT_WHITE,TFT_BLACK);tft.setCursor(titleX-marqueeOffset,titleY);tft.print(title);tft.setCursor(titleX-marqueeOffset+titlePixelWidth+36,titleY);tft.print(title);tft.resetViewport();}
   int status=playing&&!paused?1:paused?2:0;
   if(status!=tftCachedStatus){tft.fillRect(x+7,91,88,15,TFT_BLACK);tft.setTextSize(1);tft.setCursor(x+8,94);tft.setTextColor(status==1?TFT_GREEN:status==2?TFT_YELLOW:TFT_LIGHTGREY,TFT_BLACK);tft.print(status==1?"PLAYING":status==2?"PAUSED":"STOPPED");
     int cy=124,cx=x+w/2+24;tft.fillRect(cx-10,cy-10,20,20,TFT_BLACK);tft.setTextColor(TFT_WHITE,TFT_BLACK);tft.setTextSize(2);tft.setCursor(cx-5,116);tft.print(status==1?"||":">");tftCachedStatus=status;}
@@ -2808,11 +2841,13 @@ static void drawRelayCell(uint8_t i,uint8_t active){
 void drawRelayTftScreen(bool force=false){
   uint32_t now=millis();if(!force&&tftRelayFrameReady&&now-musicUiLastDraw<50)return;musicUiLastDraw=now;
   uint8_t active=(uint8_t)relayEffectiveMask;
-  if(force||!tftRelayFrameReady){tft.fillScreen(TFT_BLACK);tft.fillRect(TFT_UI_X,0,TFT_UI_W,28,TFT_DARKCYAN);tft.setTextColor(TFT_WHITE,TFT_DARKCYAN);tft.setTextSize(2);tft.setCursor(TFT_UI_X+8,6);tft.print("RELAYS");tft.setTextSize(1);tft.setTextColor(TFT_CYAN,TFT_BLACK);tft.setCursor(TFT_UI_X+5,TFT_UI_H-14);tft.print("ARROWS: SELECT  CLICK: TOGGLE");tftRelayFrameReady=true;tftCachedRelaySelection=-1;for(int i=0;i<8;i++){tftCachedRelayState[i]=-1;tftCachedRelayNames[i]="";}}
+  if(force||!tftRelayFrameReady){tft.fillScreen(TFT_BLACK);tft.fillRect(TFT_UI_X,0,TFT_UI_W,28,TFT_DARKCYAN);tft.setTextColor(TFT_WHITE,TFT_DARKCYAN);tft.setTextSize(2);tft.setCursor(TFT_UI_X+8,6);tft.print("PADHANIS");tft.setTextSize(1);tft.setTextColor(TFT_CYAN,TFT_BLACK);tft.setCursor(TFT_UI_X+5,TFT_UI_H-14);tft.print("ARROWS: SELECT  CLICK: TOGGLE");tftRelayFrameReady=true;tftCachedRelaySelection=-1;for(int i=0;i<8;i++){tftCachedRelayState[i]=-1;tftCachedRelayNames[i]="";}}
   for(uint8_t i=0;i<8;i++){bool state=(active&(1U<<i))!=0;if(tftCachedRelayState[i]!=(state?1:0)||tftCachedRelayNames[i]!=relayNames[i]||tftCachedRelaySelection==(int)i||relayTftSelection==i)drawRelayCell(i,active);}
   tftCachedRelaySelection=relayTftSelection;
 }
 void serviceTftUi(){
+  serviceTftPower();if(!displayIsAwake)return;
+  if(displayNeedsRedraw){tftMusicFrameReady=false;tftRelayFrameReady=false;musicUiRedrawPending=true;displayNeedsRedraw=false;}
   if(relayTftPage){if(!tftRelayFrameReady||musicUiRedrawPending)drawRelayTftScreen(!tftRelayFrameReady);else drawRelayTftScreen(false);}
   else{if(!tftMusicFrameReady||musicUiRedrawPending)drawMusicTftScreen(!tftMusicFrameReady);else drawMusicTftScreen(false);}
   musicUiRedrawPending=false;
@@ -2849,6 +2884,7 @@ void processJoystick(){
   int32_t sx=0,sy=0;for(int i=0;i<4;i++){sx+=analogRead(JOY_X_PIN);sy+=analogRead(JOY_Y_PIN);}int x=sx/4,y=sy/4,dx=x-joyCenterX,dy=y-joyCenterY,ax=abs(dx),ay=abs(dy);
   int dir=0;if(ax>=JOY_ACTIVATE_DELTA||ay>=JOY_ACTIVATE_DELTA){if(ax>=JOY_ACTIVATE_DELTA&&(ay<JOY_ACTIVATE_DELTA||ax>=ay))dir=dx<0?-1:1;else dir=dy<0?2:3;}
   bool neutral=ax<=JOY_RELEASE_DELTA&&ay<=JOY_RELEASE_DELTA;
+  if(dir||digitalRead(JOY_SW_PIN)==LOW)wakeTftDisplay();
   if(neutral){if(!joyNeutralSinceMs)joyNeutralSinceMs=now;if(now-joyNeutralSinceMs>=JOY_NEUTRAL_STABLE_MS){joyLastDirection=0;joyCandidateDirection=0;joyCandidateSinceMs=0;}}else joyNeutralSinceMs=0;
   if(dir&&joyLastDirection==0){if(dir!=joyCandidateDirection){joyCandidateDirection=dir;joyCandidateSinceMs=now;}else if(now-joyCandidateSinceMs>=JOY_DIRECTION_STABLE_MS){joyLastDirection=dir;joyCandidateDirection=0;joyCandidateSinceMs=0;
     if(relayTftPage){uint8_t row=relayTftSelection/4,col=relayTftSelection%4;if(dir==-1)col=(col+3)%4;else if(dir==1)col=(col+1)%4;else if(dir==2||dir==3)row=1-row;relayTftSelection=(uint8_t)(row*4+col);musicUiRedrawPending=true;}
