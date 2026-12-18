@@ -1659,7 +1659,7 @@ select{border-color:#c9bea4!important;color-scheme:light}
     <article class="card"><h2>شخصی‌سازی رنگ بخش‌ها</h2><p class="note">برای هر بخش، رنگ عنوان‌ها و رنگ نوار سربرگ مستقل است. تغییر رنگ در پیش‌نمایش همین صفحه دیده می‌شود.</p><div id="themeColors" class="list"></div><button id="saveTheme" class="primary" type="button">ذخیره رنگ‌ها</button></article>
     <article class="card"><h2>رنگ‌بندی نمایشگر فیزیکی</h2><p class="note">این دو رنگ فقط روی نمایشگر TFT دستگاه اعمال می‌شوند؛ رنگ‌بندی پنل وب و بخش‌های سایت را تغییر نمی‌دهند. برای انتخاب دقیق، یک تصویر از گالری گوشی باز کنید و روی نقطهٔ رنگ دلخواه بزنید.</p><div class="formrow"><div class="field"><label for="deviceColorTarget">رنگی که می‌خواهید تغییر کند</label><select id="deviceColorTarget"><option value="header">زمینه نوار بالایی PADHANIS</option><option value="brandText">رنگ نوشته PADHANIS</option></select></div><div class="field"><label>قطره‌چکان رنگ</label><input id="deviceColorImage" type="file" accept="image/*" hidden><button id="openColorGallery" type="button"><svg viewBox="0 0 24 24" width="19" height="19" style="vertical-align:-4px;margin-left:6px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round"><path d="m14 4 6 6M12.5 5.5l6 6-8.5 8.5H4v-6zM4 20h7"/></svg>باز کردن گالری و انتخاب رنگ</button></div></div><canvas id="deviceColorCanvas" class="color-sample-canvas" hidden></canvas><div class="device-color-preview"><span id="deviceColorSwatch" class="device-color-swatch"></span><span id="deviceColorHex">#008B8B</span><span id="deviceColorTargetLabel">زمینه نوار بالایی PADHANIS</span></div><button id="saveDeviceColors" class="primary" type="button">ذخیره رنگ‌های نمایشگر فیزیکی</button></article>
     <article class="card"><h2>تنظیم سریع</h2><p class="muted small">این عمل صدا را روی ۲۵٪ تنظیم می‌کند و حالت پخش را به «یک‌بار» برمی‌گرداند.</p><button id="reset" class="primary">بازگردانی تنظیم پخش</button></article>
-    <article class="card"><h2>بازنشانی کارخانه‌ای</h2><p class="note">همه تنظیمات ذخیره‌شده دستگاه، رنگ‌بندی‌ها، تنظیمات نمایشگر و جوی‌استیک، نام رله‌ها و اکولایزر به مقادیر اولیه برمی‌گردند. فایل‌های موسیقی کارت حافظه حذف نمی‌شوند. پس از تأیید این صفحه، تأیید نهایی باید با جوی‌استیک روی خود دستگاه انجام شود.</p><button id="factoryReset" class="danger" type="button">درخواست بازنشانی کارخانه‌ای</button></article>
+    <article class="card"><h2>بازنشانی کارخانه‌ای</h2><p class="note">همه تنظیمات ذخیره‌شده دستگاه، رنگ‌بندی‌ها، تنظیمات نمایشگر و جوی‌استیک، نام رله‌ها، اکولایزر و برنامه‌های آلارم به حالت اولیه برمی‌گردند. فایل‌های موسیقی کارت حافظه حذف نمی‌شوند. پس از تأیید این صفحه، تأیید نهایی باید با جوی‌استیک روی خود دستگاه انجام شود.</p><button id="factoryReset" class="danger" type="button">درخواست بازنشانی کارخانه‌ای</button></article>
   </section>
   <div class="footnote">PADHANIS AUDIO · ESP32 LOCAL WEB INTERFACE</div>
 </main>
@@ -3488,7 +3488,11 @@ static bool physicalMenuFrameReady=false;
 static bool performFactoryReset(){
   bool sdLocked=false;
   if(sdReady&&sdMutex){if(xSemaphoreTake(sdMutex,pdMS_TO_TICKS(2500))!=pdTRUE)return false;sdLocked=true;}
-  if(sdReady){const char* files[]={"/eq.cfg","/relay_names.cfg","/relay_names.tmp","/relay_names.bak"};for(const char* f:files)if(SD.exists(f))SD.remove(f);}
+  bool alarmLocked=false;
+  if(alarmMutex){if(xSemaphoreTake(alarmMutex,pdMS_TO_TICKS(1200))!=pdTRUE){if(sdLocked)xSemaphoreGive(sdMutex);return false;}alarmLocked=true;}
+  if(sdReady){const char* files[]={"/eq.cfg","/relay_names.cfg","/relay_names.tmp","/relay_names.bak",ALARM_DATA_PATH,ALARM_TEMP_PATH,ALARM_BACKUP_PATH};for(const char* f:files)if(SD.exists(f))SD.remove(f);}
+  alarmCount=0;nextAlarmId=1;lastSchedulerMinute="";alarmPlaybackActive=false;alarmRepeatsRemaining=0;activeAlarmId=0;
+  if(alarmLocked)xSemaphoreGive(alarmMutex);
   if(sdLocked)xSemaphoreGive(sdMutex);
 
   Preferences resetPrefs;
@@ -3511,7 +3515,7 @@ static bool performFactoryReset(){
   factoryResetPending=false;factoryResetGeneration++;
   physicalConfirmKind=0;physicalMenuPage=MENU_CLOSED;physicalMenuFrameReady=false;
   tftMusicFrameReady=false;tftRelayFrameReady=false;musicUiRedrawPending=true;
-  Serial.println("[RESET] Factory defaults restored; audio files and alarm schedules retained");
+  Serial.println("[RESET] Factory defaults restored; music files retained, alarm schedules cleared");
   return true;
 }
 static void drawPhysicalMenuRow(int row) {
@@ -3589,7 +3593,7 @@ static void drawPhysicalMenu(bool force=false) {
       for(int i=0;i<5;i++)drawPhysicalMenuRow(i);
     } else if(physicalMenuPage==MENU_CONFIRM) {
       tft.setTextColor(TFT_WHITE,TFT_BLACK);tft.setTextSize(1);
-      if(physicalConfirmKind==2){tft.setCursor(TFT_UI_X+8,58);tft.print("Factory reset requested");tft.setCursor(TFT_UI_X+8,78);tft.print("All saved settings return to defaults.");tft.setCursor(TFT_UI_X+8,98);tft.print("Music files will be kept.");}
+      if(physicalConfirmKind==2){tft.setCursor(TFT_UI_X+8,58);tft.print("Factory reset requested");tft.setCursor(TFT_UI_X+8,78);tft.print("Settings and alarm schedules reset.");tft.setCursor(TFT_UI_X+8,98);tft.print("Music files will be kept.");}
       else {tft.setCursor(TFT_UI_X+8,58);tft.print("Volume above 100% can damage");tft.setCursor(TFT_UI_X+8,76);tft.print("the speaker. Continue carefully.");}
       const int by=145,bw=92,bh=34,gap=12,left=TFT_UI_X+(TFT_UI_W-(bw*2+gap))/2;
       uint16_t yesBg=physicalMenuSelection==0?TFT_DARKGREEN:TFT_DARKGREY;
@@ -3609,7 +3613,7 @@ static void drawPhysicalMenu(bool force=false) {
       tft.setTextColor(TFT_YELLOW,TFT_BLACK);tft.setCursor(TFT_UI_X+8,160);tft.print("QR: offline encoder unavailable");
       tft.setTextColor(TFT_LIGHTGREY,TFT_BLACK);tft.setCursor(TFT_UI_X+8,TFT_UI_H-13);tft.print("BACK: MENU");
     }
-    tft.setTextColor(TFT_LIGHTGREY,TFT_BLACK);tft.setCursor(TFT_UI_X+5,TFT_UI_H-25);tft.print("3 clicks: BACK");
+    if(physicalMenuPage!=MENU_CONFIRM){tft.setTextColor(TFT_LIGHTGREY,TFT_BLACK);tft.setCursor(TFT_UI_X+5,TFT_UI_H-25);tft.print("3 clicks: BACK");}
     physicalMenuFrameReady=true;lastPage=(int)physicalMenuPage;lastSelection=physicalMenuSelection;lastOffset=physicalAlarmOffset;
     return;
   }
