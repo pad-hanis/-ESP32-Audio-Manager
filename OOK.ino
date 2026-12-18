@@ -1,4 +1,7 @@
 #include <Arduino.h>
+
+// Maximum simultaneous Wi-Fi clients supported by the ESP32 access point.
+static constexpr uint8_t AP_MAX_CLIENTS = 8;
 #include <stdint.h>
 
 // Shared project types are defined in this sketch so this project can be
@@ -435,7 +438,6 @@ void setupStorage()
 const char* WIFI_SSID = "Padhanis Audio";
 const char* WIFI_PASS = "12345678";
 // تعداد دستگاه‌های مجاز برای اتصال هم‌زمان به Access Point.
-static constexpr uint8_t AP_MAX_CLIENTS = 8;
 
 // Optional DS3231 RTC: SDA=GPIO21, SCL=GPIO32.
 #define RTC_SDA 21
