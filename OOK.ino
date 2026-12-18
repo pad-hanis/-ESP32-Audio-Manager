@@ -4611,18 +4611,24 @@ void setup()
 
   Serial.println();
   Serial.println("[READY] Web task: Core 0 | Control task: Core 0 | High-priority audio task: Core 1");
+  // ساخت وظیفهٔ صدا مستقل از وب‌سرور است؛ خرابی صف/قفل صوتی نباید
+  // باعث از کار افتادن کامل رابط وب و کنترل دستگاه شود.
   if(audioCommandQueue&&audioCommandAck&&sdMutex)
   {
     BaseType_t audioOk=xTaskCreatePinnedToCore(audioTask,"audioTask",8192,nullptr,5,&audioTaskHandle,1);
     if(audioOk!=pdPASS){audioTaskHandle=nullptr;Serial.println("[RTOS] ERROR: audio task creation failed; loop fallback will be used");}
-
-    // وب‌سرور اول ساخته می‌شود؛ در صورت شکست، controlTask مسیر جایگزین دارد.
-    BaseType_t webOk=xTaskCreatePinnedToCore(webTask,"webTask",8192,nullptr,3,&webTaskHandle,0);
-    if(webOk!=pdPASS){webTaskHandle=nullptr;Serial.println("[RTOS] ERROR: web task creation failed; control task fallback enabled");}
-
-    BaseType_t controlOk=xTaskCreatePinnedToCore(controlTask,"controlTask",8192,nullptr,2,&controlTaskHandle,0);
-    if(controlOk!=pdPASS)Serial.println("[RTOS] ERROR: control task creation failed");
   }
+  else
+  {
+    Serial.println("[RTOS] ERROR: audio resources unavailable; web service will still start");
+  }
+
+  // وب‌سرور و کنترل همیشه مستقل از تخصیص منابع صوتی ساخته می‌شوند.
+  BaseType_t webOk=xTaskCreatePinnedToCore(webTask,"webTask",8192,nullptr,3,&webTaskHandle,0);
+  if(webOk!=pdPASS){webTaskHandle=nullptr;Serial.println("[RTOS] ERROR: web task creation failed; control task fallback enabled");}
+
+  BaseType_t controlOk=xTaskCreatePinnedToCore(controlTask,"controlTask",8192,nullptr,2,&controlTaskHandle,0);
+  if(controlOk!=pdPASS){controlTaskHandle=nullptr;Serial.println("[RTOS] ERROR: control task creation failed");}
 
   Serial.println("[READY] Connect to WiFi:");
 
@@ -4643,7 +4649,8 @@ void setup()
 
 void loop()
 {
-  // Fallback only if the dedicated audio task could not be created.
+  // Fallbacks keep audio and HTTP responsive if their dedicated tasks fail.
   if(!audioTaskHandle) serviceAudio();
+  if(!webTaskHandle&&!controlTaskHandle){webServer.handleClient();secProcess();secWifiRestart();}
   delay(1);
 }
