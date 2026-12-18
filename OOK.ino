@@ -1806,14 +1806,14 @@ function tmText(){return TM?new Intl.DateTimeFormat('fa-IR-u-ca-persian',{dateSt
 function updateHeaderClock(){
  const el=$('#headerClock');if(!el)return;
  if(!TM){el.textContent='--:--';return}
- const elapsed=deviceClockSyncMs?Math.max(0,Math.floor((Date.now()-deviceClockSyncMs)/1000)):0;
+ const elapsed=deviceClockSyncMs?Math.max(0,Math.floor((performance.now()-deviceClockSyncMs)/1000)):0;
  const deviceDate=new Date(Date.UTC(TM.y,TM.m-1,TM.d,TM.h,TM.i,TM.s||0)+elapsed*1000);
  el.textContent=new Intl.DateTimeFormat('fa-IR',{hour:'2-digit',minute:'2-digit',second:'2-digit',timeZone:'UTC'}).format(deviceDate);
 }
 updateHeaderClock();setInterval(updateHeaderClock,1000);
 $('#globalPlayPause')?.addEventListener('click',async()=>{try{const r=await req('/toggle');if(!r.ok)throw Error();await status()}catch(_){toast('فرمان پخش یا مکث ارسال نشد',true)}});
 async function status(){try{const r=await req('/api/status');if(!r.ok)throw Error('status');S=await r.json();fails=0;setConn(true,'متصل');renderHome();if(page==='settings'){renderSettings()}}catch(e){fails++;if(fails>1)S=null;setConn(false,fails>1?'ارتباط با ESP32 قطع است':'در انتظار ESP32…');renderHome()}}
-async function loadTime(){try{const r=await req('/api/time');tmOK=r.ok;TM=r.ok?await r.json():null;deviceClockSyncMs=TM?Date.now():0}catch(e){tmOK=false;TM=null;deviceClockSyncMs=0}updateHeaderClock();if(page==='home')renderHome()}
+async function loadTime(){try{const r=await req('/api/time');tmOK=r.ok;TM=r.ok?await r.json():null;deviceClockSyncMs=TM?performance.now():0}catch(e){tmOK=false;TM=null;deviceClockSyncMs=0}updateHeaderClock();if(page==='home')renderHome()}
 function mmss(ms){ms=Math.max(0,Math.floor((Number(ms)||0)/1000));return String(Math.floor(ms/60)).padStart(2,'0')+':'+String(ms%60).padStart(2,'0')}
 function setVolTint(el){if(!el)return;el.style.background='linear-gradient(90deg,#319b65 0%,#319b65 50%,#e69a2d 50%,#e69a2d 83.333%,#cf4545 83.333%,#cf4545 100%)'}
 async function setWebVolume(value){value=Math.max(0,Math.min(120,Number(value)||0));try{let r=await req('/volume?v='+value);if(r.status===409){if(!confirm('بلندی صدا از ۱۰۰٪ بیشتر می‌شود. افزایش صدا ممکن است به بلندگو آسیب بزند. ادامه می‌دهید؟')){await status();if(S){if($('#vol'))$('#vol').value=S.volume;if($('#pvol'))$('#pvol').value=S.volume;}return false;}r=await req('/volume?v='+value+'&confirm=1')}if(!r.ok)throw Error('volume');await status();return true}catch(_){toast('تغییر بلندی صدا ناموفق بود',true);return false}}
