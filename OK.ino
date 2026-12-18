@@ -3355,8 +3355,25 @@ void setup()
 // LOOP
 // ============================================================
 
+void processSerialSecurityRecovery(){
+  static String command;
+  while(Serial.available()){
+    char c=(char)Serial.read();
+    if(c=='\r')continue;
+    if(c=='\n'){
+      command.trim();
+      if(command=="PADHANIS_PUBLIC_RESET"){
+        adminCount=whiteCount=blackCount=0;whiteFilterEnabled=false;blackFilterEnabled=false;adminSessionToken="";
+        if(saveSec())Serial.println("[SECURITY] Serial recovery completed; Wi-Fi credentials preserved.");
+        else Serial.println("[SECURITY] Serial recovery failed: NVS write error.");
+      }
+      command="";
+    }else if(command.length()<48)command+=c;
+  }
+}
 void loop()
 {
+  processSerialSecurityRecovery();
   // Fallback only if the dedicated audio task could not be created.
   if(!audioTaskHandle) serviceAudio();
   delay(1);
