@@ -246,30 +246,30 @@ void removeAdmin(String m){for(int i=0;i<adminCount;i++)if(adminMacs[i]==m){for(
 void parseMacs(String raw,String*a,uint8_t&n,uint8_t mx){n=0;while(raw.length()&&n<mx){int p=raw.indexOf(',');String m=normMac(p<0?raw:raw.substring(0,p));if(p<0)raw="";else raw.remove(0,p+1);if(m.length()&&!hasMac(m,a,n))a[n++]=m;}}
 bool saveSec(){
   if(!securityPrefs.begin("padhsec",false)) return false;
-  String a,w,b;
+  // Preferences::putString() returns the string length; an empty string can\n  // be stored successfully while returning 0. Verify key existence and value\n  // instead of treating a zero-length value as a failed write.\n  auto putChecked=[&](const char* key,const String& value)->bool {\n    securityPrefs.putString(key,value);\n    return securityPrefs.isKey(key) && securityPrefs.getString(key,"")==value;\n  };\n  String a,w,b;
   for(int i=0;i<adminCount;i++){if(i)a+=",";a+=adminMacs[i];}
   for(int i=0;i<whiteCount;i++){if(i)w+=",";w+=whiteMacs[i];}
   for(int i=0;i<blackCount;i++){if(i)b+=",";b+=blackMacs[i];}
   bool ok=true;
-  ok=securityPrefs.putString("admins",a)>0&&ok;
-  ok=securityPrefs.putString("white",w)>0&&ok;
-  ok=securityPrefs.putString("black",b)>0&&ok;
-  String employees;for(int i=0;i<employeeCount;i++){if(i)employees+=",";employees+=employeeMacs[i];}ok=securityPrefs.putString("employees",employees)>0&&ok;
-  ok=securityPrefs.putString("adminpw",adminPassword)>0&&ok;
-  for(int i=0;i<adminCount;i++){String base="adm"+String(i);String nk=base+"name",sk=base+"surname";ok=securityPrefs.putString(nk.c_str(),adminNames[i])>0&&ok;ok=securityPrefs.putString(sk.c_str(),adminSurnames[i])>0&&ok;}
+  ok=putChecked("admins",a)&&ok;
+  ok=putChecked("white",w)&&ok;
+  ok=putChecked("black",b)&&ok;
+  String employees;for(int i=0;i<employeeCount;i++){if(i)employees+=",";employees+=employeeMacs[i];}ok=putChecked("employees",employees)&&ok;
+  ok=putChecked("adminpw",adminPassword)&&ok;
+  for(int i=0;i<adminCount;i++){String base="adm"+String(i);String nk=base+"name",sk=base+"surname";ok=putChecked(nk.c_str(),adminNames[i])&&ok;ok=putChecked(sk.c_str(),adminSurnames[i])&&ok;}
   securityPrefs.putBool("whiteOn",whiteFilterEnabled);
   securityPrefs.putBool("blackOn",blackFilterEnabled);
-  ok=securityPrefs.putString("ssid",wifiSsid)>0&&ok;
-  ok=securityPrefs.putString("wifipw",wifiPassword)>0&&ok;
+  ok=putChecked("ssid",wifiSsid)&&ok;
+  ok=putChecked("wifipw",wifiPassword)&&ok;
   ok=securityPrefs.putUChar("kcount",knownDeviceCount)>0&&ok;
   for(int i=0;i<knownDeviceCount;i++){
     String keyBase="dev"+String(i);
     String macKey=keyBase+"mac";
     String nameKey=keyBase+"name";
     String typeKey=keyBase+"type";
-    ok=securityPrefs.putString(macKey.c_str(),knownDeviceMacs[i])>0&&ok;
-    ok=securityPrefs.putString(nameKey.c_str(),knownDeviceNames[i])>0&&ok;
-    ok=securityPrefs.putString(typeKey.c_str(),knownDeviceTypes[i])>0&&ok;String rk=keyBase+"role";ok=securityPrefs.putString(rk.c_str(),knownDeviceRoles[i].length()?knownDeviceRoles[i]:"کاربر عادی")>0&&ok;ok=securityPrefs.putUShort((keyBase+"perm").c_str(),knownDevicePerms[i])>0&&ok;
+    ok=putChecked(macKey.c_str(),knownDeviceMacs[i])&&ok;
+    ok=putChecked(nameKey.c_str(),knownDeviceNames[i])&&ok;
+    ok=putChecked(typeKey.c_str(),knownDeviceTypes[i])&&ok;String rk=keyBase+"role";ok=putChecked(rk.c_str(),knownDeviceRoles[i].length()?knownDeviceRoles[i]:"کاربر عادی")&&ok;ok=securityPrefs.putUShort((keyBase+"perm").c_str(),knownDevicePerms[i])>0&&ok;
   }
   securityPrefs.end();
   return ok;
