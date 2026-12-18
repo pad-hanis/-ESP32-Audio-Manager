@@ -3144,36 +3144,6 @@ static void handleDisplaySettings(){
   applyTftBrightness();wakeTftDisplay();musicUiRedrawPending=true;sendDisplaySettingsJson();
 }
 
-static bool performFactoryReset(){
-  bool sdLocked=false;
-  if(sdReady&&sdMutex){if(xSemaphoreTake(sdMutex,pdMS_TO_TICKS(2500))!=pdTRUE)return false;sdLocked=true;}
-  if(sdReady){const char* files[]={"/eq.cfg","/relay_names.cfg","/relay_names.tmp","/relay_names.bak"};for(const char* f:files)if(SD.exists(f))SD.remove(f);}
-  if(sdLocked)xSemaphoreGive(sdMutex);
-
-  Preferences resetPrefs;
-  const char* spaces[]={"padhanis","padh-miui","tft-colors","joysens"};
-  for(const char* ns:spaces){if(resetPrefs.begin(ns,false)){resetPrefs.clear();resetPrefs.end();}}
-
-  displayAlwaysOn=false;displayTimeoutMinutes=5;displayBrightness=180;backGestureClicks=3;physicalBackDirection=0;
-  const uint32_t defaultText[7]={0x5D4D2E,0x5D4D2E,0x5D4D2E,0x5D4D2E,0x5D4D2E,0x5D4D2E,0x5D4D2E};
-  const uint32_t defaultBars[7]={0xEEE9DC,0xEEE9DC,0xEEE9DC,0xEEE9DC,0xEEE9DC,0xEEE9DC,0xEEE9DC};
-  memcpy(webSectionTextColor,defaultText,sizeof(defaultText));memcpy(webSectionBarColor,defaultBars,sizeof(defaultBars));
-  deviceHeaderRgb=0x008B8B;deviceBrandTextRgb=0xFFFFFF;applyDeviceTftColors();
-  joyActionMap[0]=3;joyActionMap[1]=2;joyActionMap[2]=0;joyActionMap[3]=1;joyActionMap[4]=4;
-  setDefaultJoyThresholds();for(int i=0;i<4;i++)joyDirectionEnabled[i]=true;
-  joyDebounceMs=75;joyNeutralStableMs=100;joyRepeatMs=110;joyThresholdsLoaded=true;
-  eqBass=eqMid=eqTreble=requestedBass=requestedMid=requestedTreble=0.0f;eqEnabled=true;eqChangePending=true;
-  relayNames[0]="رله ۱";relayNames[1]="رله ۲";relayNames[2]="رله ۳";relayNames[3]="رله ۴";relayNames[4]="رله ۵";relayNames[5]="رله ۶";relayNames[6]="رله ۷";relayNames[7]="رله ۸";
-  manualRelayMask=0;manualRelayOverrideMask=0;relayEffectiveMask=0;RelayWire.beginTransmission(RELAY_PCF_ADDRESS);RelayWire.write((uint8_t)0xFF);RelayWire.endTransmission();lastRelayOutput=0xFF;relayOutputKnown=true;
-  playMode=MODE_ONCE;highVolumeConfirmed=false;requestVolume(0.25f);
-  applyTftBrightness();
-  factoryResetPending=false;factoryResetGeneration++;
-  physicalConfirmKind=0;physicalMenuPage=MENU_CLOSED;physicalMenuFrameReady=false;
-  tftMusicFrameReady=false;tftRelayFrameReady=false;musicUiRedrawPending=true;
-  Serial.println("[RESET] Factory defaults restored; audio files and alarm schedules retained");
-  return true;
-}
-
 void setupWebServer()
 {
   // Fast routes stay completely outside the SD mutex.
@@ -3514,6 +3484,36 @@ static void drawPhysicalHeader(const char* title) {
   int tw=tft.textWidth(title); tft.setCursor(TFT_UI_X+(TFT_UI_W-tw)/2, 9); tft.print(title);
 }
 static bool physicalMenuFrameReady=false;
+
+static bool performFactoryReset(){
+  bool sdLocked=false;
+  if(sdReady&&sdMutex){if(xSemaphoreTake(sdMutex,pdMS_TO_TICKS(2500))!=pdTRUE)return false;sdLocked=true;}
+  if(sdReady){const char* files[]={"/eq.cfg","/relay_names.cfg","/relay_names.tmp","/relay_names.bak"};for(const char* f:files)if(SD.exists(f))SD.remove(f);}
+  if(sdLocked)xSemaphoreGive(sdMutex);
+
+  Preferences resetPrefs;
+  const char* spaces[]={"padhanis","padh-miui","tft-colors","joysens"};
+  for(const char* ns:spaces){if(resetPrefs.begin(ns,false)){resetPrefs.clear();resetPrefs.end();}}
+
+  displayAlwaysOn=false;displayTimeoutMinutes=5;displayBrightness=180;backGestureClicks=3;physicalBackDirection=0;
+  const uint32_t defaultText[7]={0x5D4D2E,0x5D4D2E,0x5D4D2E,0x5D4D2E,0x5D4D2E,0x5D4D2E,0x5D4D2E};
+  const uint32_t defaultBars[7]={0xEEE9DC,0xEEE9DC,0xEEE9DC,0xEEE9DC,0xEEE9DC,0xEEE9DC,0xEEE9DC};
+  memcpy(webSectionTextColor,defaultText,sizeof(defaultText));memcpy(webSectionBarColor,defaultBars,sizeof(defaultBars));
+  deviceHeaderRgb=0x008B8B;deviceBrandTextRgb=0xFFFFFF;applyDeviceTftColors();
+  joyActionMap[0]=3;joyActionMap[1]=2;joyActionMap[2]=0;joyActionMap[3]=1;joyActionMap[4]=4;
+  setDefaultJoyThresholds();for(int i=0;i<4;i++)joyDirectionEnabled[i]=true;
+  joyDebounceMs=75;joyNeutralStableMs=100;joyRepeatMs=110;joyThresholdsLoaded=true;
+  eqBass=eqMid=eqTreble=requestedBass=requestedMid=requestedTreble=0.0f;eqEnabled=true;eqChangePending=true;
+  relayNames[0]="رله ۱";relayNames[1]="رله ۲";relayNames[2]="رله ۳";relayNames[3]="رله ۴";relayNames[4]="رله ۵";relayNames[5]="رله ۶";relayNames[6]="رله ۷";relayNames[7]="رله ۸";
+  manualRelayMask=0;manualRelayOverrideMask=0;relayEffectiveMask=0;RelayWire.beginTransmission(RELAY_PCF_ADDRESS);RelayWire.write((uint8_t)0xFF);RelayWire.endTransmission();lastRelayOutput=0xFF;relayOutputKnown=true;
+  playMode=MODE_ONCE;highVolumeConfirmed=false;requestVolume(0.25f);
+  applyTftBrightness();
+  factoryResetPending=false;factoryResetGeneration++;
+  physicalConfirmKind=0;physicalMenuPage=MENU_CLOSED;physicalMenuFrameReady=false;
+  tftMusicFrameReady=false;tftRelayFrameReady=false;musicUiRedrawPending=true;
+  Serial.println("[RESET] Factory defaults restored; audio files and alarm schedules retained");
+  return true;
+}
 static void drawPhysicalMenuRow(int row) {
   tft.setTextSize(1);
   if(physicalMenuPage==MENU_HOME) {
@@ -3656,7 +3656,7 @@ static void physicalMenuSelect(){
     physicalConfirmKind=0;
     if(yes){
       if(kind==1){highVolumeConfirmed=true;requestPhysicalVolume(target);}
-      else if(kind==2){if(!performFactoryReset())Serial.println("[RESET] Factory reset failed; SD may be busy");}
+      else if(kind==2){if(!performFactoryReset()){factoryResetPending=false;Serial.println("[RESET] Factory reset failed; SD may be busy");}}
     }else if(kind==2)factoryResetPending=false;
     physicalMenuPage=MENU_CLOSED;physicalMenuFrameReady=false;tftMusicFrameReady=false;tftRelayFrameReady=false;musicUiRedrawPending=true;
   } else if(physicalMenuPage==MENU_HOME){
@@ -3778,7 +3778,7 @@ void processJoystick(){
       else if(now-joyCandidateSinceMs>=debounceMs){
         wakeTftDisplay();lastValidJoystickActivityMs=now;
         joyLastDirection=dir;joyCandidateDirection=0;joyCandidateSinceMs=0;
-        const bool menuBack=(physicalMenuPage!=MENU_CLOSED)&&
+        const bool menuBack=(physicalMenuPage!=MENU_CLOSED&&physicalMenuPage!=MENU_CONFIRM)&&
           ((physicalBackDirection==1&&dir==2)||(physicalBackDirection==2&&dir==3)||
            (physicalBackDirection==3&&dir==-1)||(physicalBackDirection==4&&dir==1));
         if(menuBack){
