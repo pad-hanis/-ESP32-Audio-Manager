@@ -81,6 +81,7 @@ void secAdminDelete(){if(!needAdmin())return;String m=normMac(webServer.arg("mac
 void secList(){if(!needAdmin())return;String j="{\"admins\":[";for(int i=0;i<adminCount;i++){if(i)j+=",";j+="\""+adminMacs[i]+"\"";}j+="],\"white\":[";for(int i=0;i<whiteCount;i++){if(i)j+=",";j+="\""+whiteMacs[i]+"\"";}j+="],\"black\":[";for(int i=0;i<blackCount;i++){if(i)j+=",";j+="\""+blackMacs[i]+"\"";}j+="],\"whiteOn\":"+String(whiteFilterEnabled?"true":"false")+",\"blackOn\":"+String(blackFilterEnabled?"true":"false")+"}";webServer.send(200,"application/json",j);}
 void secMac(){if(!needAdmin())return;String m=normMac(webServer.arg("mac")),l=webServer.arg("list"),a=webServer.arg("action");if(!m.length()||(l!="white"&&l!="black")||isAdmin(m)){webServer.send(400,"application/json","{\"ok\":false}");return;}String*arr=l=="white"?whiteMacs:blackMacs;uint8_t&n=l=="white"?whiteCount:blackCount;if(a=="remove")removeMac(m,arr,n);else if(a=="add"&&n<24){if(!hasMac(m,arr,n))arr[n++]=m;}else{webServer.send(409,"application/json","{\"ok\":false}");return;}saveSec();webServer.send(200,"application/json","{\"ok\":true}");}
 void secFilter(){if(!needAdmin())return;String m=webServer.arg("mode");bool on=webServer.arg("enabled")=="1";if(m=="white"){if(on&&!whiteCount){webServer.send(409,"application/json","{\"ok\":false,\"error\":\"empty_whitelist\"}");return;}whiteFilterEnabled=on;if(on)blackFilterEnabled=false;}else if(m=="black"){blackFilterEnabled=on;if(on)whiteFilterEnabled=false;}else{webServer.send(400,"application/json","{}");return;}saveSec();secLog("FILTER_CHANGED",m+(on?" ON":" OFF"));webServer.send(200,"application/json","{\"ok\":true}");}
+void secPublicReset(){if(!needAdmin())return;publicResetRequested=true;tftPublicResetChoice=0;tftMenuState=5;tftMenuFrameReady=false;musicUiRedrawPending=true;webServer.send(200,"application/json","{\"ok\":true,\"physical_confirmation_required\":true}");secLog("PUBLIC_RESET_REQUESTED");}
 void secWifi(){if(!needAdmin())return;String n=webServer.arg("ssid"),p=webServer.arg("password");if(!n.length()||n.length()>32||p.length()<8||p.length()>63){webServer.send(400,"application/json","{\"ok\":false}");return;}wifiSsid=n;wifiPassword=p;saveSec();wifiRestartPending=true;wifiRestartAt=millis()+1300;secLog("WIFI_CHANGED",n);webServer.send(200,"application/json","{\"ok\":true}");}
 void secStations(){if(!needAdmin())return;wifi_sta_list_t st={};esp_wifi_ap_get_sta_list(&st);String j="{\"stations\":[";for(int i=0;i<st.num;i++){if(i)j+=",";String m=macText(st.sta[i].mac);j+="{\"mac\":\""+m+"\",\"admin\":"+String(isAdmin(m)?"true":"false")+"}";}j+="]}";webServer.send(200,"application/json",j);}
 void secEvent(WiFiEvent_t e,WiFiEventInfo_t i){if(e==ARDUINO_EVENT_WIFI_AP_STACONNECTED&&apStationQueue){PendingApStation p={};memcpy(p.mac,i.wifi_ap_staconnected.mac,6);p.aid=i.wifi_ap_staconnected.aid;xQueueSend(apStationQueue,&p,0);}}
@@ -1482,6 +1483,7 @@ input[type=range].volume-range{appearance:none;height:8px;border-radius:99px;bac
        <h3>دستگاه‌های متصل</h3><div id="secConnected" class="list"></div>
        <h3>فیلترها</h3><label><input id="secWhite" type="checkbox"> Whitelist</label><label><input id="secBlack" type="checkbox"> Blacklist</label><div id="secLists"></div>
        <h3>مدیران</h3><div id="secAdmins"></div><input id="secAddMac" maxlength="17" placeholder="MAC مدیر جدید"><button id="secAdd" type="button">افزودن مدیر</button>
+       <h3>بازگردانی به حالت عمومی</h3><p class="note">پس از تأیید وب، باید عملیات روی نمایشگر خود دستگاه نیز تأیید شود.</p><button id="secPublicReset" type="button">درخواست بازگردانی عمومی</button>
        <h3>تغییر رمز مدیران</h3><input id="secOld" type="password" placeholder="رمز فعلی"><input id="secNew" type="password" placeholder="رمز جدید"><input id="secAgain" type="password" placeholder="تکرار رمز"><button id="secChange" type="button">تغییر رمز مشترک</button>
       </div>
     </article>
@@ -1552,6 +1554,7 @@ $('#secSaveWifi')?.addEventListener('click',async()=>{let r=await secPost('/api/
 $('#secWhite')?.addEventListener('change',async e=>{if(e.target.checked)$('#secBlack').checked=false;let r=await secPost('/api/security/filter',{mode:'white',enabled:e.target.checked?'1':'0'});if(!r.ok)toast('Whitelist بدون MAC مجاز فعال نمی‌شود',true);secRefresh()});
 $('#secBlack')?.addEventListener('change',async e=>{if(e.target.checked)$('#secWhite').checked=false;let r=await secPost('/api/security/filter',{mode:'black',enabled:e.target.checked?'1':'0'});if(!r.ok)toast('تغییر فیلتر ناموفق بود',true);secRefresh()});
 $('#secAdd')?.addEventListener('click',async()=>{let r=await secPost('/api/security/enroll',{mac:$('#secAddMac').value,password:$('#secPwLogin').value});if(!r.ok)toast('افزودن مدیر ناموفق بود',true);secRefresh()});
+$('#secPublicReset')?.addEventListener('click',async()=>{if(!confirm('تمام مدیران و فهرست‌های فیلتر پاک شوند؟ تأیید نهایی روی TFT لازم است.'))return;let r=await secPost('/api/security/public-reset',{});if(!r.ok)toast('درخواست بازگردانی ناموفق بود',true);else toast('درخواست ارسال شد؛ روی نمایشگر دستگاه تأیید یا لغو کن')});
 $('#secChange')?.addEventListener('click',async()=>{let r=await secPost('/api/security/password',{current:$('#secOld').value,next:$('#secNew').value,repeat:$('#secAgain').value});if(!r.ok)toast('تغییر رمز مدیران ناموفق بود',true);else toast('رمز مدیران تغییر کرد')});
 
 async function loadDisplaySettings(){try{const r=await req('/api/display');if(!r.ok)throw Error();const d=await r.json();$('#displayBrightness').value=d.brightness;$('#displayBrightnessValue').textContent=fa(Math.round(d.brightness*100/255))+'٪';$('#displayAlways').checked=!!d.always;$('#displayTimeout').value=String(d.timeout);$('#backGesture').value=String(d.back||0);$('#displayNote').textContent='بک‌لایت GPIO'+d.backPin+' فعال است؛ کنتراست مستقل پشتیبانی نمی‌شود.'}catch(_){$('#displayNote').textContent='خواندن تنظیمات نمایشگر ناموفق بود.'}}
@@ -2740,6 +2743,7 @@ void setupWebServer()
   webServer.on("/api/security/mac",HTTP_POST,secMac);
   webServer.on("/api/security/filter",HTTP_POST,secFilter);
   webServer.on("/api/security/wifi",HTTP_POST,secWifi);
+  webServer.on("/api/security/public-reset",HTTP_POST,secPublicReset);
   webServer.on("/api/security/stations",HTTP_GET,secStations);
   webServer.on("/api/display", HTTP_GET, handleApiDisplaySettings);
   webServer.on("/api/display", HTTP_POST, handleApiDisplaySettings);
@@ -2775,7 +2779,8 @@ void setupWebServer()
   webServer.on("/alarm/rename", HTTP_POST, handleAlarmRenameLocked);
   webServer.onNotFound(handleNotFound);
 
-  webServer.collectHeaders("X-Admin-Token");
+  const char* securityHeaders[]={"X-Admin-Token"};
+  webServer.collectHeaders(securityHeaders,1);
   webServer.begin();
 
   Serial.println(
@@ -2828,7 +2833,9 @@ bool musicUiRedrawPending = true;
 bool musicUiHomePending = false;
 bool relayTftPage=false;
 uint8_t relayTftSelection=0;
-uint8_t tftMenuState=0; // 0=normal, 1=menu, 2=display, 3=alarms, 4=connection
+uint8_t tftMenuState=0; // 0=normal, 1=menu, 2=display, 3=alarms, 4=connection, 5=public reset confirmation
+volatile bool publicResetRequested=false;
+uint8_t tftPublicResetChoice=0;
 uint8_t tftMenuSelection=0;
 uint8_t tftAlarmSelection=0;
 bool tftMenuFrameReady=false;
@@ -2958,6 +2965,19 @@ void drawTftAlarmList(){
   if(alarmMutex)xSemaphoreGive(alarmMutex);
   tft.setTextColor(TFT_CYAN,TFT_BLACK);tft.setCursor(TFT_UI_X+5,226);tft.print("UP/DOWN SELECT  CLICK TOGGLE");
 }
+void drawTftPublicReset(){
+  tft.fillScreen(TFT_BLACK);tft.fillRect(TFT_UI_X,0,TFT_UI_W,28,TFT_RED);
+  tft.setTextColor(TFT_WHITE,TFT_RED);tft.setTextSize(2);tft.setCursor(TFT_UI_X+8,6);tft.print("RESET ACCESS");
+  tft.setTextSize(1);tft.setTextColor(TFT_WHITE,TFT_BLACK);
+  tft.setCursor(TFT_UI_X+8,54);tft.print("Make device PUBLIC?");
+  tft.setCursor(TFT_UI_X+8,78);tft.print("All admins and MAC lists");
+  tft.setCursor(TFT_UI_X+8,92);tft.print("will be erased. Wi-Fi stays.");
+  tft.fillRoundRect(TFT_UI_X+8,132,TFT_UI_W-16,28,5,tftPublicResetChoice?TFT_BLACK:TFT_DARKGREEN);
+  tft.drawRoundRect(TFT_UI_X+8,132,TFT_UI_W-16,28,5,TFT_WHITE);tft.setCursor(TFT_UI_X+18,142);tft.print("CANCEL");
+  tft.fillRoundRect(TFT_UI_X+8,170,TFT_UI_W-16,28,5,tftPublicResetChoice?TFT_DARKRED:TFT_BLACK);
+  tft.drawRoundRect(TFT_UI_X+8,170,TFT_UI_W-16,28,5,TFT_WHITE);tft.setCursor(TFT_UI_X+18,180);tft.print("CONFIRM PUBLIC RESET");
+  tft.setTextColor(TFT_YELLOW,TFT_BLACK);tft.setCursor(TFT_UI_X+5,226);tft.print("UP/DOWN SELECT  CLICK OK");
+}
 void drawTftConnection(){
   tft.fillScreen(TFT_BLACK);tft.fillRect(TFT_UI_X,0,TFT_UI_W,28,TFT_DARKCYAN);
   tft.setTextColor(TFT_WHITE,TFT_DARKCYAN);tft.setTextSize(2);tft.setCursor(TFT_UI_X+8,6);tft.print("CONNECT");
@@ -2975,7 +2995,7 @@ void serviceTftUi(){
   if(displayNeedsRedraw){tftMusicFrameReady=false;tftRelayFrameReady=false;tftMenuFrameReady=false;musicUiRedrawPending=true;displayNeedsRedraw=false;}
   if(tftMenuState){
     if(!tftMenuFrameReady||musicUiRedrawPending){
-      if(tftMenuState==1)drawTftMenuPage();else if(tftMenuState==2)drawTftDisplaySettings();else if(tftMenuState==3)drawTftAlarmList();else if(tftMenuState==4)drawTftConnection();
+      if(tftMenuState==1)drawTftMenuPage();else if(tftMenuState==2)drawTftDisplaySettings();else if(tftMenuState==3)drawTftAlarmList();else if(tftMenuState==4)drawTftConnection();else if(tftMenuState==5)drawTftPublicReset();
       tftMenuFrameReady=true;
     }
   }else if(relayTftPage){if(!tftRelayFrameReady||musicUiRedrawPending)drawRelayTftScreen(!tftRelayFrameReady);else drawRelayTftScreen(false);}
@@ -3021,6 +3041,7 @@ void processJoystick(){
     else if(tftMenuState==2){if(dir==2)displayBrightness=constrain((int)displayBrightness+5,5,255);else if(dir==3)displayBrightness=constrain((int)displayBrightness-5,5,255);else if(dir==-1)displayTimeoutMinutes=constrain((int)displayTimeoutMinutes-1,1,120);else if(dir==1)displayTimeoutMinutes=constrain((int)displayTimeoutMinutes+1,1,120);applyTftBrightness(displayBrightness);musicUiRedrawPending=true;}
     else if(tftMenuState==3){if(alarmCount>0){if(dir==2)tftAlarmSelection=(tftAlarmSelection+alarmCount-1)%alarmCount;else if(dir==3)tftAlarmSelection=(tftAlarmSelection+1)%alarmCount;}musicUiRedrawPending=true;}
     else if(tftMenuState==4){musicUiRedrawPending=true;}
+    else if(tftMenuState==5){tftPublicResetChoice=dir==2?0:1;musicUiRedrawPending=true;}
     else if(relayTftPage){uint8_t row=relayTftSelection/4,col=relayTftSelection%4;if(dir==-1)col=(col+3)%4;else if(dir==1)col=(col+1)%4;else if(dir==2||dir==3)row=1-row;relayTftSelection=(uint8_t)(row*4+col);musicUiRedrawPending=true;}
     else{int gi=(dir==2?0:dir==3?1:dir==-1?2:3);uint8_t a=joyActionMap[gi];selectJoystickAction(a);joyVolumeHoldSinceMs=(a==2||a==3)?now:0;joyVolumeRepeatMs=0;musicUiRedrawPending=true;}
     Serial.printf("[JOY] dir=%d x=%d y=%d\n",dir,x,y);
@@ -3037,6 +3058,11 @@ void processJoystick(){
     else if(clicks==1&&tftMenuState==2){displayAlwaysOn=!displayAlwaysOn;saveDisplaySettings();if(displayAlwaysOn)wakeTftDisplay();musicUiRedrawPending=true;}
     else if(clicks==1&&tftMenuState==3&&sdReady&&alarmCount>0){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);if(alarmMutex)xSemaphoreTake(alarmMutex,portMAX_DELAY);int ix=tftAlarmSelection;bool old=alarms[ix].enabled;alarms[ix].enabled=!old;bool conflict=false;if(alarms[ix].enabled){for(int k=0;k<alarmCount;k++)if(k!=ix&&alarms[k].enabled&&alarms[ix].file.length()&&alarms[k].file.length()&&schedulesOverlap(alarms[ix],alarms[k])){conflict=true;break;}}if(conflict||!saveAlarmsToSD())alarms[ix].enabled=old;if(alarmMutex)xSemaphoreGive(alarmMutex);if(sdMutex)xSemaphoreGive(sdMutex);musicUiRedrawPending=true;}
     else if(clicks==1&&tftMenuState==4){tftMenuState=1;musicUiRedrawPending=true;}
+    else if(clicks==1&&tftMenuState==5){
+      if(tftPublicResetChoice==1&&publicResetRequested){adminCount=whiteCount=blackCount=0;whiteFilterEnabled=false;blackFilterEnabled=false;adminSessionToken="";saveSec();publicResetRequested=false;secLog("PUBLIC_RESET_CONFIRMED");}
+      else{publicResetRequested=false;secLog("PUBLIC_RESET_CANCELLED");}
+      tftMenuState=1;musicUiRedrawPending=true;
+    }
     else if(clicks==1&&!tftMenuState){if(relayTftPage)queueRelayToggle(relayTftSelection);else selectJoystickAction(joyActionMap[4]);musicUiRedrawPending=true;}
     tftMenuFrameReady=false;
   }
