@@ -8,14 +8,14 @@ struct AlarmItem
 {
   uint32_t id;
   String name;
-  String time;       // HH:MM
+  String time;       // HH:MM or HH:MM:SS
   String file;       // absolute path to an MP3 on the SD card
   uint8_t daysMask;  // bit 0=Saturday ... bit 6=Friday
   String date;       // YYYY-MM-DD for one-time alarms, empty for recurring alarms
   uint8_t repeatCount;
   float gain;
   bool enabled;
-  String lastFired;  // persisted minute key to avoid duplicate firing after reset
+  String lastFired;  // persisted second key to avoid duplicate firing after reset
   String endTime;
   uint8_t relayMask;
 };
@@ -821,9 +821,25 @@ bool isDigitsAt(const String& s, int start, int count)
 
 bool validTimeString(const String& v)
 {
-  if (v.length() != 5 || v[2] != ':' || !isDigitsAt(v,0,2) || !isDigitsAt(v,3,2)) return false;
-  int h=v.substring(0,2).toInt(), m=v.substring(3,5).toInt();
-  return h <= 23 && m <= 59;
+  if ((v.length()!=5 && v.length()!=8) || v[2]!=':' ||
+      !isDigitsAt(v,0,2) || !isDigitsAt(v,3,2)) return false;
+  if(v.length()==8 && (v[5]!=':' || !isDigitsAt(v,6,2))) return false;
+  int h=v.substring(0,2).toInt(),m=v.substring(3,5).toInt();
+  int sec=v.length()==8?v.substring(6,8).toInt():0;
+  return h<=23 && m<=59 && sec<=59;
+}
+int timeSecondsOfDay(const String& value)
+{
+  if(!validTimeString(value)) return -1;
+  int h=value.substring(0,2).toInt(),m=value.substring(3,5).toInt();
+  int sec=value.length()==8?value.substring(6,8).toInt():0;
+  return h*3600+m*60+sec;
+}
+bool alarmTimeMatchesNow(const String& value,const struct tm& nowFields)
+{
+  const int target=timeSecondsOfDay(value);
+  const int current=nowFields.tm_hour*3600+nowFields.tm_min*60+nowFields.tm_sec;
+  return target>=0 && target==current;
 }
 
 bool leapYear(int y) { return (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0); }
@@ -883,7 +899,8 @@ String clockText()
 
 String currentMinuteKey(struct tm& t)
 {
-  char b[18]; snprintf(b,sizeof(b),"%04d-%02d-%02dT%02d:%02d",t.tm_year+1900,t.tm_mon+1,t.tm_mday,t.tm_hour,t.tm_min);
+  char b[21]; snprintf(b,sizeof(b),"%04d-%02d-%02dT%02d:%02d:%02d",
+    t.tm_year+1900,t.tm_mon+1,t.tm_mday,t.tm_hour,t.tm_min,t.tm_sec);
   return String(b);
 }
 
@@ -1020,15 +1037,14 @@ void startAlarmPlayback(const AlarmItem& a)
 
 int relayMinuteOfDay(const String& hhmm)
 {
-  if(!validTimeString(hhmm)) return -1;
-  return hhmm.substring(0,2).toInt()*60 + hhmm.substring(3,5).toInt();
+  return timeSecondsOfDay(hhmm);
 }
 
 bool relayScheduleActive(const AlarmItem& a, const struct tm& nowFields)
 {
   if(!a.enabled || !a.relayMask || !validTimeString(a.endTime)) return false;
   const int startM=relayMinuteOfDay(a.time), endM=relayMinuteOfDay(a.endTime);
-  const int nowM=nowFields.tm_hour*60+nowFields.tm_min;
+  const int nowM=nowFields.tm_hour*3600+nowFields.tm_min*60+nowFields.tm_sec;
   const String today=dateKey(nowFields.tm_year+1900,nowFields.tm_mon+1,nowFields.tm_mday);
   DateTime todayDt(nowFields.tm_year+1900,nowFields.tm_mon+1,nowFields.tm_mday,0,0,0);
   DateTime prevDt(todayDt.unixtime()-86400);
@@ -1174,14 +1190,13 @@ void checkAlarms()
   if(key==lastSchedulerMinute){if(alarmMutex)xSemaphoreGive(alarmMutex);return;}
   lastSchedulerMinute=key;
   String today=dateKey(t.tm_year+1900,t.tm_mon+1,t.tm_mday);
-  String hhmm=key.substring(11,16);
   int dow=(t.tm_wday+1)%7;
   AlarmItem toPlay;
   bool shouldPlay=false;
   for(int i=0;i<alarmCount;++i)
   {
     AlarmItem& item=alarms[i];
-    if(!item.enabled||item.time!=hhmm||item.lastFired==key)continue;
+    if(!item.enabled||!alarmTimeMatchesNow(item.time,t)||item.lastFired==key)continue;
     bool match=item.date.length()?(item.date==today):((item.daysMask&(1U<<dow))!=0);
     if(!match)continue;
     item.lastFired=key;
@@ -1737,7 +1752,8 @@ input[type=range]{accent-color:#b79d62}
 .color-sample-canvas[hidden]{display:none}.color-sample-canvas{display:block;width:100%;max-height:270px;object-fit:contain;margin:12px 0;border-radius:13px;background:repeating-conic-gradient(#ddd 0% 25%,#fff 0% 50%) 50%/16px 16px;touch-action:pan-y;border:1px solid #e5e3dd;cursor:crosshair}
 .device-color-preview{display:flex;align-items:center;gap:10px;margin:12px 0;padding:10px;border:1px solid #e8e5dd;border-radius:12px;background:#faf9f6;flex-wrap:wrap}.device-color-swatch{width:32px;height:32px;border-radius:9px;border:1px solid rgba(0,0,0,.16);background:#008B8B}.device-color-preview #deviceColorHex{font-family:monospace;font-weight:700;direction:ltr}.device-color-preview #deviceColorTargetLabel{color:#77756f;font-size:12px}
 .upload-card{border:1px solid #d8caa7;background:#fffdf8}.upload-card h2{color:#715e36}
-@media(min-width:700px){.top-title-line{gap:16px}.header-clock{font-size:16px;min-width:82px}}
+@font-face{font-family:'PadhanisBNazaninLocal';src:local('B Nazanin'),local('B Nazanin Regular'),local('BNazanin');font-style:normal;font-weight:400;font-display:swap}
+@media(min-width:700px){body{font-family:'PadhanisBNazaninLocal','Vazirmatn',Tahoma,sans-serif}.top-title-line{gap:16px}.header-clock{font-size:16px;min-width:82px}}
 
 /* Cream dropdown surfaces with dark readable text, including native option menus. */
 select, .field select, .item select { color:#302b22 !important; background:#f3eddf !important; border:1px solid #d8cbb0 !important; color-scheme:light; }
@@ -1924,8 +1940,8 @@ select{border-color:#c9bea4!important;color-scheme:light}
     <article class="card"><div class="sectionhead"><h2>انتخاب موسیقی</h2><button onclick="location.hash='#files'">مرور پوشه‌ها</button></div><div id="playerlist" class="list"><div class="empty">برای انتخاب موسیقی، کارت حافظه را باز کنید.</div></div></article>
   </section>
   <section id="alarms" class="pg">
-    <article class="card"><h2>ساعت دستگاه</h2><div id="alban" class="banner">در حال بررسی ساعت…</div><form id="clockform" class="formrow"><div class="field full"><label for="clockdt">تاریخ و ساعت</label><input id="clockdt" name="dt" type="datetime-local" required></div><button class="primary" type="submit">تنظیم ساعت دستگاه</button></form><p class="note">برای حفظ ساعت پس از قطع برق، ماژول DS3231 باید نصب باشد.</p></article>
-    <article class="card"><h2>افزودن زنگ</h2><form id="alarmform" class="formrow"><div class="field"><label>نام زنگ</label><input name="alarmName" maxlength="48" value="زنگ جدید" required></div><div class="field"><label>ساعت</label><input name="alarmTime" type="time" required></div><div class="field"><label>موسیقی (اختیاری برای برنامه رله‌ای)</label><select id="alarmFile" name="alarmFile"><option value="">در حال بارگذاری فایل‌ها…</option></select></div><div class="field"><label>ساعت پایان گروه رله</label><input name="relayEndTime" type="time"></div><div class="field full"><label>رله‌های این برنامه</label><div class="modes"><label><input type="checkbox" name="r0"> <span id="relayLabel0">رله ۱</span></label><label><input type="checkbox" name="r1"> <span id="relayLabel1">رله ۲</span></label><label><input type="checkbox" name="r2"> <span id="relayLabel2">رله ۳</span></label><label><input type="checkbox" name="r3"> <span id="relayLabel3">رله ۴</span></label><label><input type="checkbox" name="r4"> <span id="relayLabel4">رله ۵</span></label><label><input type="checkbox" name="r5"> <span id="relayLabel5">رله ۶</span></label><label><input type="checkbox" name="r6"> <span id="relayLabel6">رله ۷</span></label><label><input type="checkbox" name="r7"> <span id="relayLabel7">رله ۸</span></label></div></div><div class="field"><label>الگو</label><select name="schedule" id="schedule"><option value="daily">هر روز</option><option value="workdays">شنبه تا چهارشنبه</option><option value="weekend">پنجشنبه و جمعه</option><option value="custom">روزهای انتخابی</option><option value="once">یک‌بار در تاریخ مشخص</option></select></div><div class="field" id="datefield" hidden><label>تاریخ زنگ یک‌باره</label><input name="alarmDate" type="date"></div><div class="field"><label>تعداد پخش (۱ تا ۲۰)</label><input name="alarmRepeat" type="number" min="1" max="20" value="1" required></div><div class="field"><label>صدای زنگ (۰ تا ۱۲۰٪)</label><input name="alarmGain" type="number" min="0" max="120" step="1" value="50" required></div><div class="field"><label><input name="alarmEnabled" type="checkbox" checked> فعال باشد</label></div><div id="customdays" class="field full" hidden><label>روزهای هفته (شنبه تا جمعه)</label><div class="modes"><label><input type="checkbox" name="d0" checked> ش</label><label><input type="checkbox" name="d1" checked> ی</label><label><input type="checkbox" name="d2" checked> د</label><label><input type="checkbox" name="d3" checked> س</label><label><input type="checkbox" name="d4" checked> چ</label><label><input type="checkbox" name="d5"> پ</label><label><input type="checkbox" name="d6"> ج</label></div></div><button class="uploadbtn" type="submit">ذخیره زنگ</button></form></article>
+    <article class="card"><h2>ساعت دستگاه</h2><div id="alban" class="banner">در حال بررسی ساعت…</div><div class="formrow"><div class="field"><label for="clockFormat">قالب نمایش ساعت</label><select id="clockFormat"><option value="24">۲۴ ساعته</option><option value="12">۱۲ ساعته با AM / PM</option></select></div><div class="field full"><label for="clockdt">تنظیم دستی تاریخ و ساعت</label><input id="clockdt" type="datetime-local" step="1" required></div><button id="setManualClock" class="primary" type="button">ثبت تاریخ و ساعت دستی</button><button id="syncBrowserClock" type="button">همگام‌سازی با ساعت گوشی / لپ‌تاپ</button></div><p class="note">همگام‌سازی، تاریخ و ساعت محلی دستگاهی را که صفحه را با آن باز کرده‌اید، همراه ثانیه به ESP32 می‌فرستد. در صورت نصب DS3231، زمان روی آن نیز ذخیره می‌شود؛ بدون RTC فقط تا زمان قطع برق معتبر است.</p></article>
+    <article class="card"><h2>افزودن زنگ</h2><form id="alarmform" class="formrow"><div class="field"><label>نام زنگ</label><input name="alarmName" maxlength="48" value="زنگ جدید" required></div><div class="field"><label>ساعت شروع (با ثانیه)</label><input name="alarmTime" type="time" step="1" required></div><div class="field"><label>موسیقی (اختیاری برای برنامه رله‌ای)</label><select id="alarmFile" name="alarmFile"><option value="">در حال بارگذاری فایل‌ها…</option></select></div><div class="field"><label>ساعت پایان گروه رله (با ثانیه)</label><input name="relayEndTime" type="time" step="1"></div><div class="field full"><label>رله‌های این برنامه</label><div class="modes"><label><input type="checkbox" name="r0"> <span id="relayLabel0">رله ۱</span></label><label><input type="checkbox" name="r1"> <span id="relayLabel1">رله ۲</span></label><label><input type="checkbox" name="r2"> <span id="relayLabel2">رله ۳</span></label><label><input type="checkbox" name="r3"> <span id="relayLabel3">رله ۴</span></label><label><input type="checkbox" name="r4"> <span id="relayLabel4">رله ۵</span></label><label><input type="checkbox" name="r5"> <span id="relayLabel5">رله ۶</span></label><label><input type="checkbox" name="r6"> <span id="relayLabel6">رله ۷</span></label><label><input type="checkbox" name="r7"> <span id="relayLabel7">رله ۸</span></label></div></div><div class="field"><label>الگو</label><select name="schedule" id="schedule"><option value="daily">هر روز</option><option value="workdays">شنبه تا چهارشنبه</option><option value="weekend">پنجشنبه و جمعه</option><option value="custom">روزهای انتخابی</option><option value="once">یک‌بار در تاریخ مشخص</option></select></div><div class="field" id="datefield" hidden><label>تاریخ زنگ یک‌باره</label><input name="alarmDate" type="date"></div><div class="field"><label>تعداد پخش (۱ تا ۲۰)</label><input name="alarmRepeat" type="number" min="1" max="20" value="1" required></div><div class="field"><label>صدای زنگ (۰ تا ۱۲۰٪)</label><input name="alarmGain" type="number" min="0" max="120" step="1" value="50" required></div><div class="field"><label><input name="alarmEnabled" type="checkbox" checked> فعال باشد</label></div><div id="customdays" class="field full" hidden><label>روزهای هفته (شنبه تا جمعه)</label><div class="modes"><label><input type="checkbox" name="d0" checked> ش</label><label><input type="checkbox" name="d1" checked> ی</label><label><input type="checkbox" name="d2" checked> د</label><label><input type="checkbox" name="d3" checked> س</label><label><input type="checkbox" name="d4" checked> چ</label><label><input type="checkbox" name="d5"> پ</label><label><input type="checkbox" name="d6"> ج</label></div></div><button class="uploadbtn" type="submit">ذخیره زنگ</button></form></article>
     <article class="card"><h2>زنگ‌های ذخیره‌شده</h2><div id="allist" class="list"><div class="empty">در حال بارگذاری…</div></div></article>
   </section>
   <section id="files" class="pg">
@@ -1981,13 +1997,15 @@ let S=null,CUR=[],TM=null,AL=[],alOK=null,tmOK=null,q=Promise.resolve(),fails=0,
 function req(path,o={},ms=7000){const run=()=>{const c=new AbortController(),t=setTimeout(()=>c.abort(),ms);return fetch(path,Object.assign({signal:c.signal,cache:'no-store'},o)).finally(()=>clearTimeout(t))};const p=q.then(run,run);q=p.catch(()=>{});return p}
 function toast(m,bad=false){const t=h('div',{class:'toast '+(bad?'bad':'good')},m);$('#toasts').append(t);setTimeout(()=>t.remove(),3200)}
 function setConn(ok,msg){for(const s of ['#conn','#conn2']){const c=$(s);if(c){c.textContent=msg;c.className='pill '+(ok?'ok':'bad')}}}
-function tmText(){return TM?new Intl.DateTimeFormat('fa-IR-u-ca-persian',{dateStyle:'full',timeStyle:'short',timeZone:'UTC'}).format(new Date(Date.UTC(TM.y,TM.m-1,TM.d,TM.h,TM.i,TM.s||0))):(tmOK===false?'نیازمند پشتیبانی ساعت RTC در فریمور':'نامشخص')}
+function selectedClockFormat(){return $('#clockFormat')?.value||'24'}
+function formatClockTime(value){const m=String(value||'').match(/^(\\d{2}):(\\d{2})(?::(\\d{2}))?$/);if(!m)return value||'—';let h=Number(m[1]),minute=m[2],second=m[3]||'00';if(selectedClockFormat()==='12'){const ap=h>=12?'PM':'AM';h=h%12||12;return String(h).padStart(2,'0')+':'+minute+':'+second+' '+ap}return String(h).padStart(2,'0')+':'+minute+':'+second}
+function tmText(){if(!TM)return tmOK===false?'ساعت دستگاه در دسترس نیست':'نامشخص';const d=new Date(Date.UTC(TM.y,TM.m-1,TM.d,TM.h,TM.i,TM.s||0));return new Intl.DateTimeFormat('fa-IR-u-ca-persian',{dateStyle:'full',timeZone:'UTC'}).format(d)+' · '+formatClockTime(String(TM.h).padStart(2,'0')+':'+String(TM.i).padStart(2,'0')+':'+String(TM.s||0).padStart(2,'0'))}
 function updateHeaderClock(){
  const el=$('#headerClock');if(!el)return;
  if(!TM){el.textContent='--:--';return}
  const elapsed=deviceClockSyncMs?Math.max(0,Math.floor((performance.now()-deviceClockSyncMs)/1000)):0;
  const deviceDate=new Date(Date.UTC(TM.y,TM.m-1,TM.d,TM.h,TM.i,TM.s||0)+elapsed*1000);
- el.textContent=new Intl.DateTimeFormat('fa-IR',{hour:'2-digit',minute:'2-digit',second:'2-digit',timeZone:'UTC'}).format(deviceDate);
+ const hh=String(deviceDate.getUTCHours()).padStart(2,'0'),mm=String(deviceDate.getUTCMinutes()).padStart(2,'0'),ss=String(deviceDate.getUTCSeconds()).padStart(2,'0');el.textContent=formatClockTime(hh+':'+mm+':'+ss);
 }
 updateHeaderClock();setInterval(updateHeaderClock,1000);
 $('#globalPlayPause')?.addEventListener('click',async()=>{try{const r=await req('/toggle');if(!r.ok)throw Error();await status()}catch(_){toast('فرمان پخش یا مکث ارسال نشد',true)}});
@@ -2021,14 +2039,19 @@ $('#up').addEventListener('submit',async e=>{e.preventDefault();const f=$('#upf'
 function renderQuickRelays(){const box=$('#quickRelays');if(!box)return;box.replaceChildren();const mask=Number(S&&S.relayMask)||0;RELAY_NAMES.forEach((name,i)=>{const b=h('button',{type:'button',class:(mask&(1<<i))?'on':'',title:name,'aria-pressed':(mask&(1<<i))?'true':'false','data-quick-relay':String(i)},name);box.append(b)})}
 async function loadRelayNames(){try{const r=await req('/api/relay-names');if(!r.ok)throw Error();const names=await r.json();RELAY_NAMES=Array.from({length:8},(_,i)=>names[i]||('رله '+(i+1)));$$('#relaynames input').forEach((el,i)=>el.value=RELAY_NAMES[i]);RELAY_NAMES.forEach((name,i)=>{const label=$('#relayLabel'+i);if(label)label.textContent=name});renderQuickRelays()}catch(e){renderQuickRelays()}}
 document.addEventListener('click',e=>{document.querySelectorAll('details[open]').forEach(d=>{if(!d.contains(e.target))d.open=false});const opened=e.target.closest('details');if(opened&&opened.open)document.querySelectorAll('details[open]').forEach(d=>{if(d!==opened)d.open=false})});
-async function loadAlarms(){try{const r=await req('/api/alarms');alOK=r.ok;AL=r.ok?await r.json():[]}catch(e){alOK=false;AL=[]}const b=$('#alban');b.textContent=alOK?'زمان‌بند فعال است.':'خطا در دریافت زمان‌بند';const box=$('#allist');box.replaceChildren();if(!AL.length){box.append(h('div',{class:'empty'},'هنوز زنگی ثبت نشده است.'));return}for(const a of AL){const info=`${a.date||a.schedule||'برنامه تکرارشونده'} · ${a.file||'بدون فایل صوتی'}${a.relayMask?' · رله تا '+(a.endTime||'—'):''} · تکرار ${a.repeat||1}`;const menu=h('details',{class:'alarm-menu'},h('summary',{'aria-label':'گزینه‌های زنگ'},'⋮'),h('div',{class:'alarm-actions'},h('button',{onclick:()=>{menu.open=false;const f=$('#alarmform');f.elements.alarmName.value=a.name;f.elements.alarmTime.value=a.time;f.elements.alarmFile.value=a.file||'';f.elements.relayEndTime.value=a.endTime||'';f.elements.alarmRepeat.value=a.repeat||1;f.elements.alarmGain.value=Math.round((Number(a.gain)||0)*100);f.elements.alarmEnabled.checked=!!a.enabled;f.elements.schedule.value=a.date?'once':(Number(a.days)===127?'daily':Number(a.days)===31?'workdays':Number(a.days)===96?'weekend':'custom');f.elements.alarmDate.value=a.date||'';for(let i=0;i<8;i++)f.elements['r'+i].checked=(Number(a.relayMask||0)&(1<<i))!==0;for(let i=0;i<7;i++)f.elements['d'+i].checked=(Number(a.days||0)&(1<<i))!==0;$('#datefield').hidden=f.elements.schedule.value!=='once';$('#customdays').hidden=f.elements.schedule.value!=='custom';let hid=f.querySelector('[name=editId]');if(!hid){hid=h('input',{type:'hidden',name:'editId'});f.append(hid)}hid.value=a.id;f.querySelector('button[type=submit]').textContent='ذخیره ویرایش';location.hash='#alarms';f.scrollIntoView({behavior:'smooth'});}},'ویرایش'),h('button',{onclick:async()=>{menu.open=false;const n=prompt('نام جدید زنگ:',a.name);if(n&&n.trim()){const r=await req('/alarm/rename',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'id='+encodeURIComponent(a.id)+'&name='+encodeURIComponent(n.trim())});if(!r.ok)toast('تغییر نام زنگ انجام نشد',true);await loadAlarms()}}},'تغییر نام'),h('button',{onclick:async()=>{menu.open=false;const r=await req('/alarm/toggle',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'id='+encodeURIComponent(a.id)});if(!r.ok)toast('تغییر وضعیت زنگ انجام نشد',true);await loadAlarms()}},a.enabled?'خاموش‌کردن':'روشن‌کردن'),h('button',{class:'danger',onclick:async()=>{menu.open=false;if(confirm('زنگ حذف شود؟')){const r=await req('/alarm/delete',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'id='+encodeURIComponent(a.id)});if(!r.ok)toast('حذف زنگ انجام نشد',true);await loadAlarms()}}},'حذف')));const row=h('div',{class:'item'},h('span',{class:'nm'},`${a.name}`,h('small',{},`${a.date||a.schedule||''} · ساعت ${a.time} · ${info}`)),h('span',{class:'pill '+(a.enabled?'ok':'bad')},a.enabled?'فعال':'خاموش'),menu);row.dataset.alarmId=String(a.id);box.append(row)}}
+async function loadAlarms(){try{const r=await req('/api/alarms');alOK=r.ok;AL=r.ok?await r.json():[]}catch(e){alOK=false;AL=[]}const b=$('#alban');b.textContent=alOK?'زمان‌بند فعال است.':'خطا در دریافت زمان‌بند';const box=$('#allist');box.replaceChildren();if(!AL.length){box.append(h('div',{class:'empty'},'هنوز زنگی ثبت نشده است.'));return}for(const a of AL){const info=`${a.date||a.schedule||'برنامه تکرارشونده'} · ${a.file||'بدون فایل صوتی'}${a.relayMask?' · رله تا '+(a.endTime||'—'):''} · تکرار ${a.repeat||1}`;const menu=h('details',{class:'alarm-menu'},h('summary',{'aria-label':'گزینه‌های زنگ'},'⋮'),h('div',{class:'alarm-actions'},h('button',{onclick:()=>{menu.open=false;const f=$('#alarmform');f.elements.alarmName.value=a.name;f.elements.alarmTime.value=a.time.length===5?a.time+':00':a.time;f.elements.alarmFile.value=a.file||'';f.elements.relayEndTime.value=a.endTime?(a.endTime.length===5?a.endTime+':00':a.endTime):'';f.elements.alarmRepeat.value=a.repeat||1;f.elements.alarmGain.value=Math.round((Number(a.gain)||0)*100);f.elements.alarmEnabled.checked=!!a.enabled;f.elements.schedule.value=a.date?'once':(Number(a.days)===127?'daily':Number(a.days)===31?'workdays':Number(a.days)===96?'weekend':'custom');f.elements.alarmDate.value=a.date||'';for(let i=0;i<8;i++)f.elements['r'+i].checked=(Number(a.relayMask||0)&(1<<i))!==0;for(let i=0;i<7;i++)f.elements['d'+i].checked=(Number(a.days||0)&(1<<i))!==0;$('#datefield').hidden=f.elements.schedule.value!=='once';$('#customdays').hidden=f.elements.schedule.value!=='custom';let hid=f.querySelector('[name=editId]');if(!hid){hid=h('input',{type:'hidden',name:'editId'});f.append(hid)}hid.value=a.id;f.querySelector('button[type=submit]').textContent='ذخیره ویرایش';location.hash='#alarms';f.scrollIntoView({behavior:'smooth'});}},'ویرایش'),h('button',{onclick:async()=>{menu.open=false;const n=prompt('نام جدید زنگ:',a.name);if(n&&n.trim()){const r=await req('/alarm/rename',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'id='+encodeURIComponent(a.id)+'&name='+encodeURIComponent(n.trim())});if(!r.ok)toast('تغییر نام زنگ انجام نشد',true);await loadAlarms()}}},'تغییر نام'),h('button',{onclick:async()=>{menu.open=false;const r=await req('/alarm/toggle',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'id='+encodeURIComponent(a.id)});if(!r.ok)toast('تغییر وضعیت زنگ انجام نشد',true);await loadAlarms()}},a.enabled?'خاموش‌کردن':'روشن‌کردن'),h('button',{class:'danger',onclick:async()=>{menu.open=false;if(confirm('زنگ حذف شود؟')){const r=await req('/alarm/delete',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'id='+encodeURIComponent(a.id)});if(!r.ok)toast('حذف زنگ انجام نشد',true);await loadAlarms()}}},'حذف')));const row=h('div',{class:'item'},h('span',{class:'nm'},`${a.name}`,h('small',{},`${a.date||a.schedule||''} · ساعت ${formatClockTime(a.time)} · ${info}`)),h('span',{class:'pill '+(a.enabled?'ok':'bad')},a.enabled?'فعال':'خاموش'),menu);row.dataset.alarmId=String(a.id);box.append(row)}}
 $('#schedule').addEventListener('change',()=>{$('#datefield').hidden=$('#schedule').value!=='once';$('#customdays').hidden=$('#schedule').value!=='custom'});
 if($('#clockdt')&&!$('#clockdt').value){const d=new Date();const z=n=>String(n).padStart(2,'0');$('#clockdt').value=d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate())+'T'+z(d.getHours())+':'+z(d.getMinutes())}
-$('#clockform').addEventListener('submit',async e=>{e.preventDefault();const body=new URLSearchParams(new FormData(e.target));try{const r=await req('/clock',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body});if(!r.ok)throw Error();toast('ساعت دستگاه تنظیم شد');await loadTime();await loadAlarms()}catch(_){toast('تنظیم ساعت ناموفق بود',true)}});
+function dateTimeFields(date){return {y:date.getFullYear(),m:date.getMonth()+1,d:date.getDate(),h:date.getHours(),i:date.getMinutes(),s:date.getSeconds()}}
+async function submitDeviceClock(fields,message){const r=await req('/api/time',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(fields)});if(!r.ok)throw Error('clock update');await loadTime();await loadAlarms();toast(message)}
+$('#setManualClock').addEventListener('click',async()=>{const raw=$('#clockdt').value;if(!raw){toast('تاریخ و ساعت دستی را کامل وارد کنید',true);return}const d=new Date(raw);if(Number.isNaN(d.getTime())){toast('تاریخ و ساعت واردشده معتبر نیست',true);return}const b=$('#setManualClock');b.disabled=true;try{await submitDeviceClock(dateTimeFields(d),'تاریخ و ساعت دستی با ثانیه ثبت شد')}catch(_){toast('ثبت تاریخ و ساعت دستی ناموفق بود',true)}finally{b.disabled=false}});
+$('#syncBrowserClock').addEventListener('click',async()=>{const b=$('#syncBrowserClock');b.disabled=true;try{const now=new Date(),z=n=>String(n).padStart(2,'0');await submitDeviceClock(dateTimeFields(now),'ساعت و تاریخ گوشی / لپ‌تاپ با ثانیه همگام شد');$('#clockdt').value=now.getFullYear()+'-'+z(now.getMonth()+1)+'-'+z(now.getDate())+'T'+z(now.getHours())+':'+z(now.getMinutes())+':'+z(now.getSeconds())}catch(_){toast('همگام‌سازی ساعت گوشی / لپ‌تاپ ناموفق بود',true)}finally{b.disabled=false}});
+if($('#clockFormat')){const saved=localStorage.getItem('padhanis-clock-format');if(saved==='12'||saved==='24')$('#clockFormat').value=saved;$('#clockFormat').addEventListener('change',()=>{localStorage.setItem('padhanis-clock-format',$('#clockFormat').value);updateHeaderClock();if(page==='today')renderToday();else if(page==='alarms')loadAlarms()})}
+if($('#clockdt')&&!$('#clockdt').value){const d=new Date(),z=n=>String(n).padStart(2,'0');$('#clockdt').value=d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate())+'T'+z(d.getHours())+':'+z(d.getMinutes())+':'+z(d.getSeconds())}
 $('#relaynames').addEventListener('submit',async e=>{e.preventDefault();const body=new URLSearchParams(new FormData(e.target));try{const r=await req('/relay/names',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body});if(!r.ok)throw Error();toast('نام رله‌ها ذخیره شد')}catch(_){toast('ذخیره نام رله‌ها ناموفق بود',true)}});
 $('#alarmform').addEventListener('submit',async e=>{e.preventDefault();const fd=new FormData(e.target);const editId=fd.get('editId');if(editId)fd.set('id',editId);const body=new URLSearchParams(fd);try{const r=await req(editId?'/alarm/edit':'/alarm/add',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body});if(!r.ok)throw Error();toast(editId?'تغییرات زنگ ذخیره شد':'زنگ ذخیره شد');e.target.reset();const hid=e.target.querySelector('[name=editId]');if(hid)hid.remove();e.target.querySelector('button[type=submit]').textContent='ذخیره زنگ';await loadAlarms();}catch(_){toast('ذخیره زنگ ناموفق بود',true)}});
 async function loadAlarmFiles(){try{const r=await req('/api/mp3');if(!r.ok)throw Error();const files=await r.json(),s=$('#alarmFile');s.replaceChildren(h('option',{value:''},'بدون فایل صوتی'));for(const f of files)s.append(h('option',{value:f},f))}catch(_){$('#alarmFile').replaceChildren(h('option',{value:''},'فهرست فایل ناموفق'))}}
-async function renderToday(){await Promise.all([loadTime(),loadAlarms()]);$('#tdate').textContent=tmText();const b=$('#tlist');b.replaceChildren();if(!TM||!alOK){b.append(h('div',{class:'banner'},'برای نمایش برنامه امروز، فریمور باید ساعت واقعی و APIهای /api/time و /api/alarms را ارائه کند. در نسخه فعلی برنامه نمونه ساخته نمی‌شود.'));return}const hm=('0'+TM.h).slice(-2)+':'+('0'+TM.i).slice(-2),ds=`${TM.y}-${('0'+TM.m).slice(-2)}-${('0'+TM.d).slice(-2)}`;const t=AL.filter(a=>a.date?a.date===ds:(Number(a.days||0)&(1<<TM.dow))!==0).sort((a,b)=>a.time.localeCompare(b.time));if(!t.length)b.append(h('div',{class:'empty'},'امروز برنامه‌ای ثبت نشده است.'));t.forEach(a=>{const menu=h('details',{class:'alarm-menu'},h('summary',{'aria-label':'گزینه‌های برنامه'},'⋮'),h('div',{class:'alarm-actions'},h('button',{onclick:async()=>{menu.open=false;location.hash='#alarms';await loadAlarms();const target=document.querySelector('[data-alarm-id="'+a.id+'"]');if(target){target.scrollIntoView({behavior:'smooth',block:'center'});target.classList.add('focus-alarm');setTimeout(()=>target.classList.remove('focus-alarm'),1800)}}},'برو به برنامه')));const row=h('div',{class:'item'},h('span',{class:'nm'},`${a.time} — ${a.name}`,h('small',{},a.file||'')),h('span',{class:'pill '+(a.enabled?'ok':'')},a.enabled?(a.time>hm?'پیش‌رو':'گذشته'):'غیرفعال'),menu);row.dataset.alarmId=String(a.id);b.append(row)})}
+async function renderToday(){await Promise.all([loadTime(),loadAlarms()]);$('#tdate').textContent=tmText();const b=$('#tlist');b.replaceChildren();if(!TM||!alOK){b.append(h('div',{class:'banner'},'برای نمایش برنامه امروز، فریمور باید ساعت واقعی و APIهای /api/time و /api/alarms را ارائه کند. در نسخه فعلی برنامه نمونه ساخته نمی‌شود.'));return}const hm=('0'+TM.h).slice(-2)+':'+('0'+TM.i).slice(-2)+':'+('0'+(TM.s||0)).slice(-2),ds=`${TM.y}-${('0'+TM.m).slice(-2)}-${('0'+TM.d).slice(-2)}`;const t=AL.filter(a=>a.date?a.date===ds:(Number(a.days||0)&(1<<TM.dow))!==0).sort((a,b)=>a.time.localeCompare(b.time));if(!t.length)b.append(h('div',{class:'empty'},'امروز برنامه‌ای ثبت نشده است.'));t.forEach(a=>{const menu=h('details',{class:'alarm-menu'},h('summary',{'aria-label':'گزینه‌های برنامه'},'⋮'),h('div',{class:'alarm-actions'},h('button',{onclick:async()=>{menu.open=false;location.hash='#alarms';await loadAlarms();const target=document.querySelector('[data-alarm-id="'+a.id+'"]');if(target){target.scrollIntoView({behavior:'smooth',block:'center'});target.classList.add('focus-alarm');setTimeout(()=>target.classList.remove('focus-alarm'),1800)}}},'برو به برنامه')));const row=h('div',{class:'item'},h('span',{class:'nm'},`${formatClockTime(a.time)} — ${a.name}`,h('small',{},a.file||'')),h('span',{class:'pill '+(a.enabled?'ok':'')},a.enabled?(a.time>hm?'پیش‌رو':'گذشته'):'غیرفعال'),menu);row.dataset.alarmId=String(a.id);b.append(row)})}
 function renderSettings(){const dl=$('#sinfo');dl.replaceChildren();const row=(k,v)=>dl.append(h('dt',{},k),h('dd',{},v));row('آدرس محلی',location.host||'مستقیم');row('وضعیت اتصال',$('#conn').textContent);row('API وضعیت','/api/status');row('API فهرست فایل','/api/list');row('فهرست فعال',S?S.folder:'—');row('بلندی صدا',S?fa(S.volume)+'٪':'—');row('ساعت',tmText());row('کارت حافظه',S&&S.sdTotal!=null?`${fa(S.sdUsed)} / ${fa(S.sdTotal)} MB`:'نامشخص')}
 const JOY_GESTURES=['حرکت به بالا','حرکت به پایین','حرکت به چپ','حرکت به راست','یک‌بار کلیک'];
 const JOY_ACTIONS=[['off','غیرفعال'],['prev','آهنگ قبلی'],['next','آهنگ بعدی'],['voldown','کاهش صدا'],['volup','افزایش صدا'],['toggle','پخش / مکث'],['stop','توقف'],['back','بازگشت از صفحه رله‌ها']];
@@ -3079,17 +3102,33 @@ void handleApiList()
 
 void handleApiTime()
 {
-  if(!rtcAvailable){webServer.send(503,"application/json","{\"ok\":false,\"source\":\"rtc_unavailable\"}");return;}
   if(webServer.method()==HTTP_POST){
     int y=webServer.arg("y").toInt(),mo=webServer.arg("m").toInt(),d=webServer.arg("d").toInt();
     int h=webServer.arg("h").toInt(),mi=webServer.arg("i").toInt(),se=webServer.arg("s").toInt();
-    if(y<2020||y>2099||mo<1||mo>12||d<1||d>31||h<0||h>23||mi<0||mi>59||se<0||se>59){webServer.send(400,"application/json","{\"ok\":false,\"error\":\"invalid_datetime\"}");return;}
+    String date=String(y)+"-"+(mo<10?"0":"")+String(mo)+"-"+(d<10?"0":"")+String(d);
+    if(!validDateString(date)||h<0||h>23||mi<0||mi>59||se<0||se>59){
+      webServer.send(400,"application/json","{\\"ok\\":false,\\"error\\":\\"invalid_datetime\\"}");return;
+    }
     DateTime dt((uint16_t)y,(uint8_t)mo,(uint8_t)d,(uint8_t)h,(uint8_t)mi,(uint8_t)se);
-    rtc.adjust(dt);setSystemClockFromDateTime(dt);clockValid=true;
+    if(rtcAvailable)rtc.adjust(dt);
+    setSystemClockFromDateTime(dt);clockValid=true;
   }
-  if(!clockValid){webServer.send(503,"application/json","{\"ok\":false,\"source\":\"rtc_time_invalid\"}");return;}
-  const DateTime dt=rtc.now();char b[180];
-  snprintf(b,sizeof(b),"{\"y\":%d,\"m\":%d,\"d\":%d,\"h\":%d,\"i\":%d,\"s\":%d,\"dow\":%d,\"source\":\"rtc\"}",dt.year(),dt.month(),dt.day(),dt.hour(),dt.minute(),dt.second(),(dt.dayOfTheWeek()+1)%7);
+  DateTime dt;
+  if(rtcAvailable){
+    dt=rtc.now();
+    if(clockValid)setSystemClockFromDateTime(dt);
+  }else{
+    struct tm nowFields;
+    if(!getClockFields(nowFields)){
+      webServer.send(503,"application/json","{\\"ok\\":false,\\"source\\":\\"clock_invalid\\"}");return;
+    }
+    dt=DateTime(nowFields.tm_year+1900,nowFields.tm_mon+1,nowFields.tm_mday,
+      nowFields.tm_hour,nowFields.tm_min,nowFields.tm_sec);
+  }
+  char b[180];
+  snprintf(b,sizeof(b),"{\\"y\\":%d,\\"m\\":%d,\\"d\\":%d,\\"h\\":%d,\\"i\\":%d,\\"s\\":%d,\\"dow\\":%d,\\"source\\":\\"%s\\"}",
+    dt.year(),dt.month(),dt.day(),dt.hour(),dt.minute(),dt.second(),
+    (dt.dayOfTheWeek()+1)%7,rtcAvailable?"rtc":"system");
   webServer.sendHeader("Cache-Control","no-store");webServer.send(200,"application/json",b);
 }
 
