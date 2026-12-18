@@ -1817,7 +1817,7 @@ select{border-color:#c9bea4!important;color-scheme:light}
 .field input[type="checkbox"]:checked,.modes input[type="checkbox"]:checked{background:#319b65!important;border-color:#278653!important}
 .password-visibility svg{width:21px;height:21px;display:block;margin:auto;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 
-.security-permission-line{display:flex;align-items:center;gap:10px;padding:7px 4px}.security-permission-line input{accent-color:#319b65;width:18px;height:18px}.item input[aria-label="نام نقش"]{max-width:180px;min-width:110px}</style>
+.security-permission-line{display:flex;align-items:center;gap:10px;padding:7px 4px}.security-permission-line input{accent-color:#319b65;width:18px;height:18px}.item input[aria-label="نام نقش"]{max-width:180px;min-width:110px}.file-menu[open] .file-actions{background:#F1EBDD!important;border:1px solid #D8CBB2!important;color:#202020!important;box-shadow:0 10px 28px rgba(0,0,0,.28)!important}.file-menu[open] .file-actions button,.file-actions button{color:#202020!important;background:transparent!important;text-shadow:none!important}.file-menu[open] .file-actions button:hover,.file-actions button:hover{background:#E4D9C5!important;color:#111!important}.file-menu[open] .file-actions button.danger,.file-actions button.danger{color:#C62828!important}.security-permission-line{color:var(--text)}</style>
 </head>
 <body>
 <div class="app">
