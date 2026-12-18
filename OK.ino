@@ -2415,12 +2415,12 @@ void handleManualRelay()
 }
 
 void handleApiDisplaySettings(){
-  if(webServer.method()==HTTP_POST){uint8_t oldB=displayBrightness;bool oldA=displayAlwaysOn;uint16_t oldT=displayTimeoutMinutes;
+  if(webServer.method()==HTTP_POST){uint8_t oldB=displayBrightness;bool oldA=displayAlwaysOn;uint16_t oldT=displayTimeoutMinutes;uint8_t oldBack=tftBackGesture;
     if(webServer.hasArg("brightness"))displayBrightness=constrain(webServer.arg("brightness").toInt(),5,255);
     if(webServer.hasArg("always"))displayAlwaysOn=(webServer.arg("always")=="1");
     if(webServer.hasArg("timeout"))displayTimeoutMinutes=constrain(webServer.arg("timeout").toInt(),1,120);
     if(webServer.hasArg("back"))tftBackGesture=constrain(webServer.arg("back").toInt(),0,1);
-    if(!saveDisplaySettings()){displayBrightness=oldB;displayAlwaysOn=oldA;displayTimeoutMinutes=oldT;webServer.send(500,"application/json","{\"ok\":false}");return;}
+    if(!saveDisplaySettings()){displayBrightness=oldB;displayAlwaysOn=oldA;displayTimeoutMinutes=oldT;tftBackGesture=oldBack;webServer.send(500,"application/json","{\"ok\":false}");return;}
     wakeTftDisplay();applyTftBrightness(displayBrightness);
   }
   String j="{\"ok\":true,\"brightness\":"+String(displayBrightness)+",\"always\":"+String(displayAlwaysOn?"true":"false")+",\"timeout\":"+String(displayTimeoutMinutes)+",\"back\":"+String(tftBackGesture)+",\"contrastSupported\":false,\"backPin\":"+String(TFT_BL_PIN)+"}";
@@ -2768,7 +2768,7 @@ const uint32_t JOY_CLICK_WINDOW_MS=2000;
 const uint32_t JOY_SINGLE_CLICK_DELAY_MS=800;
 uint32_t joyFirstClickMs=0;
 
-// TFT is 240x280. The usable layout starts 20 px to the right (positive X).
+// Layout uses the rotated panel dimensions: current landscape panel is 280x240.
 static const int TFT_UI_X=30;
 static const int TFT_UI_W=220;
 static const int TFT_UI_H=240;
@@ -2870,7 +2870,7 @@ void drawTftDisplaySettings(){
   tft.setCursor(TFT_UI_X+8,140);tft.printf("Auto off: %u min",(unsigned)displayTimeoutMinutes);
   tft.setTextColor(TFT_CYAN,TFT_BLACK);tft.setCursor(TFT_UI_X+8,190);tft.print("UP/DOWN: BRIGHTNESS");
   tft.setCursor(TFT_UI_X+8,204);tft.print("LEFT/RIGHT: TIMEOUT");
-  tft.setCursor(TFT_UI_X+8,226);tft.print("CLICK: ALWAYS ON  3 CLICKS: BACK");
+  tft.setCursor(TFT_UI_X+8,226);tft.print(tftBackGesture?"CLICK: ALWAYS ON  HOLD: BACK":"CLICK: ALWAYS ON  3 CLICKS: BACK");
 }
 void drawTftAlarmList(){
   tft.fillScreen(TFT_BLACK);tft.fillRect(TFT_UI_X,0,TFT_UI_W,28,TFT_DARKCYAN);
@@ -2893,9 +2893,9 @@ void drawTftConnection(){
   tft.setCursor(TFT_UI_X+8,48);tft.print("Wi-Fi:");tft.setCursor(TFT_UI_X+8,62);tft.print(AP_SSID);
   tft.setCursor(TFT_UI_X+8,88);tft.print("Password:");tft.setCursor(TFT_UI_X+8,102);tft.print(AP_PASS);
   tft.setCursor(TFT_UI_X+8,128);tft.print("Device address:");
-  tft.setCursor(TFT_UI_X+8,142);if(WiFi.getMode()==WIFI_AP)tft.print("http://"+WiFi.softAPIP().toString());else tft.print("Wi-Fi AP OFF");
+  tft.setCursor(TFT_UI_X+8,142);String localUrl="http://";String localIp=WiFi.softAPIP().toString();if(WiFi.getMode()==WIFI_AP&&localIp!="0.0.0.0"){localUrl+=localIp;tft.print(localUrl);}else tft.print("Wi-Fi AP OFF");
   tft.setTextColor(TFT_YELLOW,TFT_BLACK);tft.setCursor(TFT_UI_X+8,178);tft.print("QR CODE NOT AVAILABLE");
-  tft.setTextColor(TFT_CYAN,TFT_BLACK);tft.setCursor(TFT_UI_X+8,226);tft.print("3 CLICKS: BACK");
+  tft.setTextColor(TFT_CYAN,TFT_BLACK);tft.setCursor(TFT_UI_X+8,226);tft.print(tftBackGesture?"HOLD 1.2s: BACK":"3 CLICKS: BACK");
 }
 void serviceTftUi(){
   serviceTftPower();if(!displayIsAwake)return;
