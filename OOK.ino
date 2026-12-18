@@ -336,16 +336,16 @@ void secEnforceConnected(){
     esp_err_t ge=esp_wifi_ap_get_sta_aid(st.sta[i].mac,&aid);
     if(ge==ESP_OK&&aid){
       esp_err_t de=esp_wifi_deauth_sta(aid);
-      if(de!=ESP_OK)Serial.printf("[SECURITY] deauth %s failed: %d\\n",mac.c_str(),(int)de);
+      if(de!=ESP_OK)Serial.printf("[SECURITY] deauth %s failed: %d\n",mac.c_str(),(int)de);
       else secLog("STATION_REMOVED_BY_FILTER",mac);
-    }else Serial.printf("[SECURITY] could not get AID for %s: %d\\n",mac.c_str(),(int)ge);
+    }else Serial.printf("[SECURITY] could not get AID for %s: %d\n",mac.c_str(),(int)ge);
   }
 }
 void secMac(){
   if(!needAdmin())return;
   String m=normMac(webServer.arg("mac")),l=webServer.arg("list"),a=webServer.arg("action");
   if(!m.length()||(l!="white"&&l!="black")||isAdmin(m)){
-    webServer.send(400,"application/json","{\\"ok\\":false,\\"error\\":\\"invalid_mac_or_list\\"}");return;
+    webServer.send(400,"application/json","{\"ok\":false,\"error\":\"invalid_mac_or_list\"}");return;
   }
   String oldWhite[24],oldBlack[24];
   for(int i=0;i<24;i++){oldWhite[i]=whiteMacs[i];oldBlack[i]=blackMacs[i];}
@@ -355,19 +355,19 @@ void secMac(){
   if(a=="remove")removeMac(m,arr,n);
   else if(a=="add"){
     if(!hasMac(m,arr,n)){
-      if(n>=24){webServer.send(409,"application/json","{\\"ok\\":false,\\"error\\":\\"list_full\\"}");return;}
+      if(n>=24){webServer.send(409,"application/json","{\"ok\":false,\"error\":\"list_full\"}");return;}
       arr[n++]=m;
     }
     if(l=="white")removeMac(m,blackMacs,blackCount);
     else removeMac(m,whiteMacs,whiteCount);
-  }else{webServer.send(400,"application/json","{\\"ok\\":false,\\"error\\":\\"invalid_action\\"}");return;}
+  }else{webServer.send(400,"application/json","{\"ok\":false,\"error\":\"invalid_action\"}");return;}
   if(!saveSec()){
     for(int i=0;i<24;i++){whiteMacs[i]=oldWhite[i];blackMacs[i]=oldBlack[i];}
     whiteCount=oldWhiteCount;blackCount=oldBlackCount;
-    webServer.send(500,"application/json","{\\"ok\\":false,\\"error\\":\\"storage_write_failed\\"}");return;
+    webServer.send(500,"application/json","{\"ok\":false,\"error\":\"storage_write_failed\"}");return;
   }
   secEnforceConnected();
-  webServer.send(200,"application/json","{\\"ok\\":true}");
+  webServer.send(200,"application/json","{\"ok\":true}");
 }
 void secFilter(){if(!needAdmin())return;String m=webServer.arg("mode");bool on=webServer.arg("enabled")=="1";if(m=="white"){if(on&&!whiteCount){webServer.send(409,"application/json","{\"ok\":false,\"error\":\"empty_whitelist\"}");return;}whiteFilterEnabled=on;if(on)blackFilterEnabled=false;}else if(m=="black"){blackFilterEnabled=on;if(on)whiteFilterEnabled=false;}else{webServer.send(400,"application/json","{}");return;}if(!saveSec()){webServer.send(500,"application/json","{\"ok\":false}");return;}secEnforceConnected();webServer.send(200,"application/json","{\"ok\":true}");}
 void secPublicReset(){if(!needAdmin())return;if(publicResetRequested||physicalConfirmKind){webServer.send(409,"application/json","{\"ok\":false}");return;}publicResetRequested=true;webServer.send(202,"application/json","{\"ok\":true,\"physical_confirmation_required\":true}");}
