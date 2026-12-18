@@ -2891,6 +2891,7 @@ void handleUploadFinish()
     {
       // playlist بین controlTask و audioTask مشترک است؛ فقط تغییرات RAM
       // مربوط به playlist زیر Mutex انجام می‌شوند.
+      int uploadedIndex = -1;
       const bool playlistLockTaken = !sdMutex || xSemaphoreTake(sdMutex, pdMS_TO_TICKS(1200)) == pdTRUE;
       if (playlistLockTaken)
       {
@@ -2908,7 +2909,6 @@ void handleUploadFinish()
         for (int i = 0; i < playlistCount; ++i)
           if (playlist[i] == currentTrack) { currentIndex = i; break; }
 
-      int uploadedIndex = -1;
       for (int i = 0; i < playlistCount; ++i)
         if (playlist[i] == uploadFinalPath) { uploadedIndex = i; break; }
 
