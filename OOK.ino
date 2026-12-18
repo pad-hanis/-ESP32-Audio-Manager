@@ -3699,7 +3699,7 @@ static void drawPhysicalMenu(bool force=false) {
 static void enterPhysicalMenu(){physicalMenuPage=MENU_HOME;physicalMenuSelection=0;physicalMenuFrameReady=false;tftMusicFrameReady=false;tftRelayFrameReady=false;musicUiRedrawPending=true;}
 static void leavePhysicalMenu(){if(physicalConfirmKind){if(physicalConfirmKind==2)factoryResetPending=false;physicalConfirmKind=0;}physicalMenuPage=MENU_CLOSED;physicalMenuFrameReady=false;musicUiRedrawPending=true;tftMusicFrameReady=false;tftRelayFrameReady=false;}
 static void startPhysicalConfirmation(uint8_t kind,float gain){physicalConfirmKind=kind;physicalConfirmVolume=gain;physicalConfirmStartedMs=millis();physicalMenuPage=MENU_CONFIRM;physicalMenuSelection=1;physicalMenuFrameReady=false;tftMusicFrameReady=false;tftRelayFrameReady=false;musicUiRedrawPending=true;}
-static void cancelPhysicalConfirmation(){if(physicalConfirmKind==2)factoryResetPending=false;physicalConfirmKind=0;physicalMenuPage=MENU_CLOSED;physicalMenuFrameReady=false;tftMusicFrameReady=false;tftRelayFrameReady=false;musicUiRedrawPending=true;}
+static void cancelPhysicalConfirmation(){if(physicalConfirmKind==2)factoryResetPending=false;if(physicalConfirmKind==3){publicResetRequested=false;secLog("PUBLIC_RESET_TIMEOUT");}physicalConfirmKind=0;physicalMenuPage=MENU_CLOSED;physicalMenuFrameReady=false;tftMusicFrameReady=false;tftRelayFrameReady=false;musicUiRedrawPending=true;}
 static void physicalMenuMove(int dir){
   if(physicalMenuPage==MENU_CONFIRM){physicalMenuSelection=physicalMenuSelection?0:1;physicalMenuFrameReady=false;}
   else if(physicalMenuPage==MENU_HOME){physicalMenuSelection=(physicalMenuSelection+(dir==2?4:1))%5;}
@@ -4063,7 +4063,7 @@ void controlTask(void* parameter)
     serviceTftUi();
 
     // Fallback HTTP servicing is deliberately after physical input.
-    if(!webTaskHandle) webServer.handleClient();
+    if(!webTaskHandle){webServer.handleClient();secProcess();secWifiRestart();}
 
     // Alarm polling is opportunistic: skip this pass rather than block joystick
     // responsiveness while upload/audio tasks own the SD card.
