@@ -193,14 +193,19 @@ static bool saveDisplaySettings() {
 }
 static void wakeTftDisplay() {
   if (tftIsSleeping) {
-    // Backlight first, then enable the TFT panel to avoid a visible flash.
+    // Restore the panel controller, then enable its display output.
     tftIsSleeping = false;
     setTftBacklight(displayBrightness > 0);
     delay(25);
+    tft.writecommand(0x11); // SLPOUT: recover the panel controller.
+    delay(120);             // ST7789 power circuits need time to stabilize.
     tft.writecommand(0x29); // DISPON
+    delay(20);
+    // Force a complete redraw; the panel may no longer show its old frame.
     musicUiRedrawPending = true;
     tftMusicFrameReady = false;
     tftRelayFrameReady = false;
+    physicalMenuFrameReady = false;
   }
   lastValidJoystickActivityMs = millis();
 }
@@ -4072,6 +4077,8 @@ void processJoystick(){
   // axis motion is ignored so a click cannot also trigger a direction.
   const bool swRawDown=(digitalRead(JOY_SW_PIN)==LOW);
   const bool switchBusy=swRawDown||joySwitchWasDown;
+  // Wake immediately on a physical switch press, without waiting for click debounce.
+  if(tftIsSleeping && switchBusy) wakeTftDisplay();
 
   if(!switchBusy) {
     int32_t sx=0,sy=0;
@@ -4093,6 +4100,9 @@ void processJoystick(){
 
     bool neutral=false;
     const bool anyDirectionActive=cand[0]||cand[1]||cand[2]||cand[3];
+    // Any calibrated joystick direction wakes the display immediately;
+    // normal navigation still waits for the existing debounce logic below.
+    if(tftIsSleeping && anyDirectionActive) wakeTftDisplay();
     if(joyLastDirection==2)neutral=(y>=(int)release[0])&&!cand[1]&&!cand[2]&&!cand[3];
     else if(joyLastDirection==3)neutral=(y<=(int)release[1])&&!cand[0]&&!cand[2]&&!cand[3];
     else if(joyLastDirection==-1)neutral=(x>=(int)release[2])&&!cand[0]&&!cand[1]&&!cand[3];
@@ -4273,31 +4283,17 @@ void serviceAudio()
   }
   if(eqChangePending){eqBass=requestedBass;eqMid=requestedMid;eqTreble=requestedTreble;if(audioOutput)audioOutput->SetEQ(eqBass,eqMid,eqTreble,eqEnabled);eqChangePending=false;saveEQSettings();}
   if(playing&&!paused&&mp3){
+    // Decoder completion is authoritative. Do not estimate an MP3 position
+    // from file size/assumed bitrate and seek backwards near the end: VBR and
+    // non-128-kbit files make that estimate inaccurate and replay the tail.
     if(!mp3->isRunning()){
-      Serial.println("[AUDIO] Decoder stopped unexpectedly");
-      if(!audioRecoveryUsed&&currentTrack.length()&&SD.exists(currentTrack)){
-        String p=currentTrack;uint32_t pos=seekBaseMs;if(trackDurationMs)pos+=millis()-trackStartedMs;if(trackDurationMs&&pos>=trackDurationMs)pos=trackDurationMs>1500?trackDurationMs-1500:0;
-        File f=SD.open(p,FILE_READ);uint32_t sz=f?f.size():0;if(f)f.close();uint32_t seek=(sz&&trackDurationMs)?(uint32_t)(((uint64_t)pos*sz)/trackDurationMs):0;
-        audioRecoveryUsed=true;audioRecoveryStartInProgress=true;bool ok=startTrack(p,seek);audioRecoveryStartInProgress=false;if(!ok)stopAudio(true);
-      }else stopAudio(true);
+      Serial.println("[AUDIO] Decoder stopped; finishing track");
+      audioRecoveryUsed=false;
+      trackFinished();
     }else if(!mp3->loop()){
-      uint32_t estimatedPos=seekBaseMs;
-      if(millis()>=trackStartedMs) estimatedPos+=(uint32_t)((millis()-trackStartedMs)*playbackSpeed);
-      const bool endedFarBeforeExpectedEnd=(trackDurationMs>5000 && estimatedPos+3500UL<trackDurationMs);
-      if(endedFarBeforeExpectedEnd && !audioRecoveryUsed && currentTrack.length() && SD.exists(currentTrack)){
-        Serial.println("[AUDIO] Decoder ended before estimated track end; attempting one recovery");
-        String retryPath=currentTrack;
-        uint32_t resumeMs=estimatedPos;
-        if(trackDurationMs && resumeMs>=trackDurationMs) resumeMs=trackDurationMs>2000?trackDurationMs-2000:0;
-        File retryFile=SD.open(retryPath,FILE_READ);
-        uint32_t retrySize=retryFile?retryFile.size():0;
-        if(retryFile) retryFile.close();
-        uint32_t resumeByte=(retrySize && trackDurationMs)?(uint32_t)(((uint64_t)resumeMs*retrySize)/trackDurationMs):0;
-        audioRecoveryUsed=true; audioRecoveryStartInProgress=true;
-        bool recovered=startTrack(retryPath,resumeByte);
-        audioRecoveryStartInProgress=false;
-        if(!recovered){Serial.println("[AUDIO] Early-end recovery failed");stopAudio(true);}
-      } else { audioRecoveryUsed=false; trackFinished(); }
+      Serial.println("[AUDIO] Decoder reached end of track");
+      audioRecoveryUsed=false;
+      trackFinished();
     }
   }
   if(sdMutex)xSemaphoreGive(sdMutex);
