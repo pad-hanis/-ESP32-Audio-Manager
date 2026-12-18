@@ -2409,12 +2409,13 @@ void handleMode()
 
 bool requestVolume(float gain)
 {
+  // Gain is independent of SD/decoder commands. audioTask applies the latest
+  // target before attempting the shared SD lock, so volume remains responsive.
   gain=constrain(gain,0.0f,1.2f);
-  float previous; portENTER_CRITICAL(&volumeTargetMux); previous=joystickVolumeTarget; joystickVolumeTarget=gain; portEXIT_CRITICAL(&volumeTargetMux);
-  AudioCommand c={}; c.type=AC_SET_VOLUME; c.gain=gain;
-  if(queueAudioCommand(c,10)) return true;
-  portENTER_CRITICAL(&volumeTargetMux); joystickVolumeTarget=previous; portEXIT_CRITICAL(&volumeTargetMux);
-  return false;
+  portENTER_CRITICAL(&volumeTargetMux);
+  joystickVolumeTarget=gain;
+  portEXIT_CRITICAL(&volumeTargetMux);
+  return true;
 }
 
 static bool requestPhysicalVolume(float gain){
@@ -2628,7 +2629,8 @@ String uploadSessionFilename;
 
 bool takeUploadSdLock()
 {
-  return !sdMutex || xSemaphoreTake(sdMutex, portMAX_DELAY) == pdTRUE;
+  // Never let an upload callback block the synchronous web server forever.
+  return !sdMutex || xSemaphoreTake(sdMutex, pdMS_TO_TICKS(1800)) == pdTRUE;
 }
 void giveUploadSdLock()
 {
@@ -2889,8 +2891,9 @@ void handleUploadFinish()
     {
       // playlist بین controlTask و audioTask مشترک است؛ فقط تغییرات RAM
       // مربوط به playlist زیر Mutex انجام می‌شوند.
-      if (sdMutex) xSemaphoreTake(sdMutex, portMAX_DELAY);
-
+      const bool playlistLockTaken = !sdMutex || xSemaphoreTake(sdMutex, pdMS_TO_TICKS(1200)) == pdTRUE;
+      if (playlistLockTaken)
+      {
       bool existsInPlaylist = false;
       for (int i = 0; i < playlistCount; ++i)
         if (playlist[i] == uploadFinalPath) { existsInPlaylist = true; break; }
@@ -2910,6 +2913,11 @@ void handleUploadFinish()
         if (playlist[i] == uploadFinalPath) { uploadedIndex = i; break; }
 
       if (sdMutex) xSemaphoreGive(sdMutex);
+      }
+      else
+      {
+        Serial.println("[UPLOAD] Playlist refresh deferred: SD is busy");
+      }
 
       String uploadedPathToken = "\"p\":\"" + jsonEscape(uploadFinalPath) + "\"";
       if (cachedCurrentFolderListJson.indexOf(uploadedPathToken) < 0)
@@ -3011,7 +3019,7 @@ void handleAlarmAdd()
     if(!isFile){webNotice="مسیر انتخاب‌شده فایل MP3 نیست.";redirectHome();return;}
   }
   for(int i=0;i<alarmCount;++i)if((!editing||i!=editIndex)&&a.file.length()&&alarms[i].file.length()&&alarms[i].enabled&&a.enabled&&schedulesOverlap(a,alarms[i])){Serial.println("[ALARM] Conflict: another enabled alarm has the same time");webNotice="An enabled alarm already uses this time on an overlapping day/date. Change its time or days.";redirectHome();return;}
-  if(alarmMutex)xSemaphoreTake(alarmMutex,portMAX_DELAY);
+  if(alarmMutex && xSemaphoreTake(alarmMutex,pdMS_TO_TICKS(1000))!=pdTRUE){webServer.send(503,"application/json","{\"ok\":false,\"reason\":\"alarm_busy\"}");return;}
   AlarmItem oldAlarm; if(editing)oldAlarm=alarms[editIndex]; if(editing)alarms[editIndex]=a;else alarms[alarmCount++]=a;
   if(!saveAlarmsToSD()){if(editing)alarms[editIndex]=oldAlarm;else --alarmCount;if(alarmMutex)xSemaphoreGive(alarmMutex);Serial.println("[ALARM] Could not save to SD card");webNotice="Could not save the alarm to the SD card. Check the card.";redirectHome();return;}
   if(alarmMutex)xSemaphoreGive(alarmMutex);
@@ -3026,7 +3034,7 @@ void handleAlarmDelete()
   uint32_t id=(uint32_t)webServer.arg("id").toInt();int ix=findAlarmIndex(id);
   if(ix<0){redirectHome();return;}
   if(alarmPlaybackActive&&activeAlarmId==id){AudioCommand c={};c.type=AC_STOP;queueAudioCommand(c);}
-  if(alarmMutex)xSemaphoreTake(alarmMutex,portMAX_DELAY);
+  if(alarmMutex && xSemaphoreTake(alarmMutex,pdMS_TO_TICKS(1000))!=pdTRUE){webServer.send(503,"application/json","{\"ok\":false,\"reason\":\"alarm_busy\"}");return;}
   AlarmItem removed=alarms[ix];
   for(int i=ix;i<alarmCount-1;++i)alarms[i]=alarms[i+1];--alarmCount;
   if(!saveAlarmsToSD()){for(int i=alarmCount;i>ix;--i)alarms[i]=alarms[i-1];alarms[ix]=removed;++alarmCount;Serial.println("[ALARM] Delete save failed");webNotice="Could not save the deletion to SD card.";}else webNotice="Alarm deleted.";
@@ -3038,7 +3046,7 @@ void handleAlarmToggle()
 {
   uint32_t id=(uint32_t)webServer.arg("id").toInt();int ix=findAlarmIndex(id);
   if(ix<0){redirectHome();return;}
-  if(alarmMutex)xSemaphoreTake(alarmMutex,portMAX_DELAY);
+  if(alarmMutex && xSemaphoreTake(alarmMutex,pdMS_TO_TICKS(1000))!=pdTRUE){webServer.send(503,"application/json","{\"ok\":false,\"reason\":\"alarm_busy\"}");return;}
   bool old=alarms[ix].enabled;alarms[ix].enabled=!old;
   if(alarms[ix].enabled){for(int i=0;i<alarmCount;++i){if(i!=ix&&alarms[ix].file.length()&&alarms[i].file.length()&&alarms[i].enabled&&schedulesOverlap(alarms[ix],alarms[i])){alarms[ix].enabled=old;Serial.println("[ALARM] Cannot enable: schedule conflict");webNotice="Cannot enable: another enabled audio alarm has the same time on an overlapping day/date.";if(alarmMutex)xSemaphoreGive(alarmMutex);redirectHome();return;}}}
   if(!saveAlarmsToSD()){alarms[ix].enabled=old;Serial.println("[ALARM] Toggle save failed");webNotice="Could not save this alarm change to SD card.";}else webNotice=alarms[ix].enabled?"Alarm enabled.":"Alarm disabled.";
@@ -3197,7 +3205,7 @@ void appendAllPathsJson(String& out,const String& folder,int depth,bool& first){
   dir.close();
 }
 void handleApiAllFiles(){String j="[";bool first=true;appendAllPathsJson(j,"/",0,first);j+="]";webServer.sendHeader("Cache-Control","no-store");webServer.send(200,"application/json; charset=utf-8",j);}
-void handleApiAllFilesLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleApiAllFiles();if(sdMutex)xSemaphoreGive(sdMutex);}
+void handleApiAllFilesLocked(){if(!takeWebSdLock(1800))return;handleApiAllFiles();if(sdMutex)xSemaphoreGive(sdMutex);}
 
 bool validFolderName(String n)
 {
@@ -3462,38 +3470,51 @@ void setupTft()
 
 // ============================================================
 // SD-LOCKED WEB HANDLERS
-// Only handlers that actually access the SD card take sdMutex.
-// Lightweight controls/status requests must not block the decoder.
+// Bounded lock waits keep the synchronous HTTP server responsive.
 // ============================================================
 
-void handleFolderLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleFolder();if(sdMutex)xSemaphoreGive(sdMutex);}
+static bool takeWebSdLock(uint32_t waitMs=1200)
+{
+  if(!sdMutex || xSemaphoreTake(sdMutex,pdMS_TO_TICKS(waitMs))==pdTRUE) return true;
+  webServer.send(503,"application/json; charset=utf-8","{\"ok\":false,\"reason\":\"sd_busy\",\"retry\":true}");
+  return false;
+}
+
+static bool takeWebAlarmLock(uint32_t waitMs=1000)
+{
+  if(!alarmMutex || xSemaphoreTake(alarmMutex,pdMS_TO_TICKS(waitMs))==pdTRUE) return true;
+  webServer.send(503,"application/json; charset=utf-8","{\"ok\":false,\"reason\":\"alarm_busy\",\"retry\":true}");
+  return false;
+}
+
+void handleFolderLocked(){if(!takeWebSdLock())return;handleFolder();if(sdMutex)xSemaphoreGive(sdMutex);}
 // handleDelete() خودش در بازه‌های لازم sdMutex را می‌گیرد؛ wrapper نباید دوباره قفل بگیرد.
 void handleDeleteLocked(){handleDelete();}
 
-void handleAlarmAddLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleAlarmAdd();if(sdMutex)xSemaphoreGive(sdMutex);}
-void handleAlarmDeleteLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleAlarmDelete();if(sdMutex)xSemaphoreGive(sdMutex);}
+void handleAlarmAddLocked(){if(!takeWebSdLock())return;handleAlarmAdd();if(sdMutex)xSemaphoreGive(sdMutex);}
+void handleAlarmDeleteLocked(){if(!takeWebSdLock())return;handleAlarmDelete();if(sdMutex)xSemaphoreGive(sdMutex);}
 void handleAlarmRenameLocked()
 {
-  if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);
+  if(!takeWebSdLock())return;
   if(!webServer.hasArg("id") || !webServer.hasArg("name")){webServer.send(400,"text/plain","Missing id/name");if(sdMutex)xSemaphoreGive(sdMutex);return;}
   uint32_t id=(uint32_t)webServer.arg("id").toInt(); String name=webServer.arg("name"); name.trim();
   if(!name.length() || name.length()>48){webServer.send(400,"text/plain","Invalid name");if(sdMutex)xSemaphoreGive(sdMutex);return;}
-  if(alarmMutex)xSemaphoreTake(alarmMutex,portMAX_DELAY); int ix=findAlarmIndex(id);
+  if(!takeWebAlarmLock()){if(sdMutex)xSemaphoreGive(sdMutex);return;} int ix=findAlarmIndex(id);
   if(ix<0){if(alarmMutex)xSemaphoreGive(alarmMutex);webServer.send(404,"text/plain","Alarm not found");if(sdMutex)xSemaphoreGive(sdMutex);return;}
   String old=alarms[ix].name; alarms[ix].name=name; bool ok=saveAlarmsToSD(); if(!ok)alarms[ix].name=old;
   if(alarmMutex)xSemaphoreGive(alarmMutex); webServer.send(ok?200:500,"application/json",ok?"{\"ok\":true}":"{\"ok\":false}");
   if(sdMutex)xSemaphoreGive(sdMutex);
 }
 
-void handleAlarmToggleLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleAlarmToggle();if(sdMutex)xSemaphoreGive(sdMutex);}
-void handleRelayNamesPostLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleRelayNamesPost();if(sdMutex)xSemaphoreGive(sdMutex);}
-void handleDownloadLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleDownload();if(sdMutex)xSemaphoreGive(sdMutex);}
-void handleRenameLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleRename();if(sdMutex)xSemaphoreGive(sdMutex);}
-void handleCopyLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleCopy();if(sdMutex)xSemaphoreGive(sdMutex);}
-void handleMoveLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleMove();if(sdMutex)xSemaphoreGive(sdMutex);}
-void handleMakeFolderLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleMakeFolder();if(sdMutex)xSemaphoreGive(sdMutex);}
-void handleRemoveFolderLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleRemoveFolder();if(sdMutex)xSemaphoreGive(sdMutex);}
-void handleSeekLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleSeek();if(sdMutex)xSemaphoreGive(sdMutex);}
+void handleAlarmToggleLocked(){if(!takeWebSdLock())return;handleAlarmToggle();if(sdMutex)xSemaphoreGive(sdMutex);}
+void handleRelayNamesPostLocked(){if(!takeWebSdLock())return;handleRelayNamesPost();if(sdMutex)xSemaphoreGive(sdMutex);}
+void handleDownloadLocked(){if(!takeWebSdLock())return;handleDownload();if(sdMutex)xSemaphoreGive(sdMutex);}
+void handleRenameLocked(){if(!takeWebSdLock())return;handleRename();if(sdMutex)xSemaphoreGive(sdMutex);}
+void handleCopyLocked(){if(!takeWebSdLock(1800))return;handleCopy();if(sdMutex)xSemaphoreGive(sdMutex);}
+void handleMoveLocked(){if(!takeWebSdLock(1800))return;handleMove();if(sdMutex)xSemaphoreGive(sdMutex);}
+void handleMakeFolderLocked(){if(!takeWebSdLock())return;handleMakeFolder();if(sdMutex)xSemaphoreGive(sdMutex);}
+void handleRemoveFolderLocked(){if(!takeWebSdLock())return;handleRemoveFolder();if(sdMutex)xSemaphoreGive(sdMutex);}
+void handleSeekLocked(){if(!takeWebSdLock())return;handleSeek();if(sdMutex)xSemaphoreGive(sdMutex);}
 
 // ============================================================
 // WEB SERVER SETUP
@@ -3774,7 +3795,7 @@ void handleApiJoystick(){
   String j="{\"map\":[";for(int i=0;i<5;i++){if(i)j+=',';j+=(char)34;j+=joyActionNames[joyActionMap[i]];j+=(char)34;}j+="]}";
   webServer.sendHeader("Cache-Control","no-store");webServer.send(200,"application/json; charset=utf-8",j);
 }
-void handleApiJoystickLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleApiJoystick();if(sdMutex)xSemaphoreGive(sdMutex);}
+void handleApiJoystickLocked(){if(!takeWebSdLock())return;handleApiJoystick();if(sdMutex)xSemaphoreGive(sdMutex);}
 
 // ==================== TFT MUSIC UI / JOYSTICK ====================
 int musicUiSelection = 0;
@@ -4360,6 +4381,17 @@ void processAudioCommands()
 
 void serviceAudio()
 {
+  // Apply I2S gain before SD locking; storage activity must not block volume.
+  float targetGain;
+  portENTER_CRITICAL(&volumeTargetMux);
+  targetGain=joystickVolumeTarget;
+  portEXIT_CRITICAL(&volumeTargetMux);
+  if(fabsf(targetGain-volumeGain)>0.0005f)
+  {
+    volumeGain=targetGain;
+    if(audioOutput) audioOutput->SetGain(volumeGain);
+  }
+
   // Keep a failed SD-lock attempt short: the dedicated audio task retries
   // on its next 1 ms cycle instead of pausing decoder service for 40 ms.
   if(sdMutex && xSemaphoreTake(sdMutex,pdMS_TO_TICKS(2))!=pdTRUE) return;
