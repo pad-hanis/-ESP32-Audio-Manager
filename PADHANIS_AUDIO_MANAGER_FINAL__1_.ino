@@ -1583,6 +1583,7 @@ button:hover:not(:disabled) { background:#76694f; }
 button,.quick-relay-grid button,.quick-relay-grid button.on{color:#fff}
 select,select option,select optgroup{background-color:#f4efdf!important;color:#252525!important}
 select{border-color:#c9bea4!important;color-scheme:light}
+.lock-setting-label{display:flex;align-items:flex-start;gap:10px;line-height:1.9;cursor:pointer}.lock-setting-label input{flex:0 0 auto;margin-top:7px}.settings-locked .card:not(#settingsLockCard){opacity:.58}.settings-locked #settingsLockCard{border:1px solid var(--accent,#319b65)}
 </style>
 </head>
 <body>
@@ -1644,6 +1645,7 @@ select{border-color:#c9bea4!important;color-scheme:light}
   </section>
   <section id="today" class="pg"><article class="card"><h2>برنامه امروز</h2><p id="tdate" class="muted"></p><div id="tlist"><div class="banner">برنامه امروز تا زمان اضافه شدن زمان‌بند واقعی و API ساعت در فریمور قابل محاسبه نیست.</div></div></article></section>
   <section id="settings" class="pg">
+    <article class="card" id="settingsLockCard"><h2>قفل تنظیمات</h2><label class="lock-setting-label"><input id="settingsLock" type="checkbox"> برای جلوگیری از لمس یا تغییر ناخواسته، این گزینه را فعال کنید تا تمام تنظیمات این صفحه غیرفعال شوند.</label></article>
     <article class="card"><h2>اطلاعات دستگاه</h2><dl id="sinfo" class="sys"></dl></article>
      <article class="card"><h2>نام‌گذاری ۸ رله</h2><form id="relaynames" class="formrow"><div class="field"><label>نام رله ۱</label><input name="relayName0" maxlength="32" required></div><div class="field"><label>نام رله ۲</label><input name="relayName1" maxlength="32" required></div><div class="field"><label>نام رله ۳</label><input name="relayName2" maxlength="32" required></div><div class="field"><label>نام رله ۴</label><input name="relayName3" maxlength="32" required></div><div class="field"><label>نام رله ۵</label><input name="relayName4" maxlength="32" required></div><div class="field"><label>نام رله ۶</label><input name="relayName5" maxlength="32" required></div><div class="field"><label>نام رله ۷</label><input name="relayName6" maxlength="32" required></div><div class="field"><label>نام رله ۸</label><input name="relayName7" maxlength="32" required></div><button class="primary" type="submit">ذخیره نام رله‌ها</button></form><p class="note">PCF8574 با آدرس 0x20، باس مستقل GPIO16 و GPIO17، خروجی active-low.</p></article>
     <article class="card"><h2>تنظیمات نمایشگر</h2><p class="note">ذخیره در حافظه داخلی ESP32؛ خاموشی بر اساس آخرین حرکت معتبر جوی‌استیک است.</p>
@@ -1788,6 +1790,8 @@ $('#factoryReset').addEventListener('click',async()=>{
  }catch(_){toast('ثبت یا پیگیری بازنشانی کارخانه‌ای ناموفق بود',true)}
 });
 function applySectionLocks(){[['seekEnable',['homeSeekbar','seekbar']],['volumeEnable',['vol','pvol']],['relayEnable',['quickRelays']],['eqLock',['eqbass','eqmid','eqtreble','eqreset']]].forEach(([id,ids])=>{const c=$('#'+id);ids.forEach(x=>{const e=$('#'+x);if(e){e.disabled=!!(c&&!c.checked);if(x==='quickRelays')e.classList.toggle('section-disabled',!!(c&&!c.checked));}})});}
+function applySettingsLock(){const section=$('#settings'),toggle=$('#settingsLock');if(!section||!toggle)return;const locked=toggle.checked;section.classList.toggle('settings-locked',locked);section.querySelectorAll('.card').forEach(card=>{if(card.id!=='settingsLockCard')card.inert=locked;});}
+(()=>{const toggle=$('#settingsLock');if(!toggle)return;toggle.checked=localStorage.getItem('padhanis_settings_locked')==='1';toggle.addEventListener('change',()=>{localStorage.setItem('padhanis_settings_locked',toggle.checked?'1':'0');applySettingsLock();});applySettingsLock();})();
 ['seekEnable','volumeEnable','relayEnable','eqLock'].forEach(id=>{const el=$('#'+id);if(el){const saved=localStorage.getItem('padhanis_'+id);if(saved!==null)el.checked=saved==='1';el.addEventListener('change',()=>{localStorage.setItem('padhanis_'+id,el.checked?'1':'0');applySectionLocks();});}});
 function route(){page=(location.hash||'#home').slice(1);if(!$('#'+page))page='home';$$('.pg').forEach(s=>s.classList.toggle('on',s.id===page));$$('#tabs a').forEach(a=>{const on=a.getAttribute('href')==='#'+page;a.classList.toggle('on',on);if(on)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});const names={home:'داشبورد',player:'پخش موسیقی',alarms:'زنگ‌ها و برنامه‌ها',files:'مدیریت کارت حافظه',today:'برنامه امروز',settings:'تنظیمات'};$('#pagetitle').textContent=names[page]||names.home;if(page==='home'){loadRelayNames()}else if(page==='alarms'){loadAlarms();loadAlarmFiles();loadTime();loadRelayNames()}else if(page==='player'){loadFiles()}else if(page==='files')loadFiles();else if(page==='today')renderToday();else if(page==='settings'){renderSettings();loadRelayNames();loadJoyMap();loadDisplaySettings();loadJoySensitivity();loadTheme();loadDeviceColors()}}
 addEventListener('hashchange',route);document.addEventListener('visibilitychange',()=>{if(!document.hidden)status()});setInterval(()=>{if(!busy&&!document.hidden)status()},4000);setInterval(()=>{if(!busy&&!document.hidden&&tmOK!==false)loadTime()},30000);(async()=>{await status();await loadTime();await loadTheme();route()})();
@@ -3392,7 +3396,7 @@ static uint32_t tftCurrentPosition(uint32_t now){uint32_t pos=seekBaseMs;if(play
 static void drawMusicStaticFrame(){
   const int x=TFT_UI_X,w=TFT_UI_W;
   tft.fillScreen(TFT_BLACK);
-  tft.fillRect(x,0,w,28,deviceHeader565);tft.setTextColor(deviceBrandText565,deviceHeader565);tft.setTextSize(2);{const char* h="PADHANIS AUDIO";int tw=tft.textWidth(h);tft.setCursor(x+(w-tw)/2,6);tft.print(h);}
+  int headerX=max(0,x-50);int headerW=min((int)tft.width()-headerX,w+100);tft.fillRect(headerX,0,headerW,28,deviceHeader565);tft.setTextColor(deviceBrandText565,deviceHeader565);tft.setTextSize(2);{const char* h="PADHANIS AUDIO";int tw=tft.textWidth(h);tft.setCursor(headerX+(headerW-tw)/2,6);tft.print(h);}
   tft.drawRoundRect(x+8,38,w-16,48,8,TFT_DARKGREY);
   tft.fillCircle(x+23,62,13,TFT_CYAN);tft.fillCircle(x+23,62,7,TFT_BLACK);
   tft.setTextSize(1);tft.setTextColor(TFT_WHITE,TFT_BLACK);tft.setCursor(x+8,94);tft.print("STATUS");
