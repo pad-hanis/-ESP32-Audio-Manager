@@ -315,7 +315,7 @@ bool secIsConnectedMac(String m){wifi_sta_list_t st={};if(esp_wifi_ap_get_sta_li
 void secIssueToken(){char t[17];snprintf(t,sizeof(t),"%08lX%08lX",(unsigned long)esp_random(),(unsigned long)esp_random());adminSessionToken=t;adminSessionUntil=millis()+1800000UL;}
 void secLogin(){String m=normMac(webServer.arg("mac")),p=webServer.arg("password");if(!secIsConnectedMac(m)||!isAdmin(m)||p!=adminPassword){secLog("LOGIN_FAILED",m);webServer.send(403,"application/json","{\"ok\":false}");return;}int ai=-1;for(int z=0;z<adminCount;z++)if(adminMacs[z]==m){ai=z;break;}String n=webServer.arg("name"),sn=webServer.arg("surname");n.trim();sn.trim();if(ai>=0){if((adminNames[ai].length()&&n!=adminNames[ai])||(adminSurnames[ai].length()&&sn!=adminSurnames[ai])){webServer.send(403,"application/json","{\"ok\":false}");return;}if(!adminNames[ai].length()&&n.length())adminNames[ai]=n;if(!adminSurnames[ai].length()&&sn.length())adminSurnames[ai]=sn;saveSec();}secIssueToken();webServer.send(200,"application/json","{\"ok\":true,\"token\":\""+adminSessionToken+"\"}");}
 void secEnroll(){String m=normMac(webServer.arg("mac")),p=webServer.arg("password"),name=webServer.arg("name"),surname=webServer.arg("surname");name.trim();surname.trim();bool first=(adminCount==0);if(!m.length()||!secIsConnectedMac(m)){webServer.send(403,"application/json","{\"ok\":false,\"error\":\"device_not_connected\"}");return;}if(!name.length()||name.length()>40||surname.length()>40){webServer.send(400,"application/json","{\"ok\":false,\"error\":\"admin_name_required\"}");return;}if(p.length()<4||p.length()>32){webServer.send(400,"application/json","{\"ok\":false,\"error\":\"invalid_admin_password\"}");return;}if(!first&&p!=adminPassword){webServer.send(403,"application/json","{\"ok\":false,\"error\":\"wrong_security_password\"}");return;}if(isAdmin(m)){webServer.send(409,"application/json","{\"ok\":false,\"error\":\"already_admin\"}");return;}if(adminCount>=12){webServer.send(507,"application/json","{\"ok\":false,\"error\":\"admin_limit\"}");return;}String oldPassword=adminPassword;if(first)adminPassword=p;adminMacs[adminCount]=m;adminNames[adminCount]=name;adminSurnames[adminCount]=surname;adminCount++;removeMac(m,whiteMacs,whiteCount);removeMac(m,blackMacs,blackCount);if(!saveSec()){adminPassword=oldPassword;adminCount--;adminMacs[adminCount]="";adminNames[adminCount]="";adminSurnames[adminCount]="";webServer.send(500,"application/json","{\"ok\":false,\"error\":\"save_failed\"}");return;}if(first){secIssueToken();secLog("FIRST_ADMIN_ENROLLED",m);webServer.send(200,"application/json","{\"ok\":true,\"token\":\""+adminSessionToken+"\"}");}else{secLog("ADMIN_ADDED",m);webServer.send(200,"application/json","{\"ok\":true}");}}
-void secPassword(){if(!needAdmin())return;String a=webServer.arg("current"),b=webServer.arg("next");if(a!=adminPassword||b.length()<4||b.length()>32||b!=webServer.arg("repeat")){webServer.send(400,"application/json","{\"ok\":false}");return;}String old=adminPassword;adminPassword=b;if(!saveSec()){adminPassword=old;webServer.send(500,"application/json","{\"ok\":false}");return;}webServer.send(200,"application/json","{\"ok\":true}");}
+void secPassword(){if(!needAdmin())return;String a=webServer.arg("current"),b=webServer.arg("next");if(a!=adminPassword||b.length()<4||b.length()>32||b!=webServer.arg("repeat")){webServer.send(400,"application/json","{\"ok\":false,\"error\":\"invalid_password_change\"}");return;}if(!securityPrefs.begin("padhsec",false)){webServer.send(500,"application/json","{\"ok\":false,\"error\":\"storage_unavailable\"}");return;}size_t written=securityPrefs.putString("adminpw",b);String check=securityPrefs.getString("adminpw","");securityPrefs.end();if(!written||check!=b){webServer.send(500,"application/json","{\"ok\":false,\"error\":\"storage_write_failed\"}");return;}adminPassword=b;webServer.send(200,"application/json","{\"ok\":true}");}
 void secAdminDelete(){if(!needAdmin())return;String m=normMac(webServer.arg("mac"));if(!isAdmin(m)||adminCount<=1){webServer.send(409,"application/json","{\"ok\":false,\"error\":\"last_admin_protected\"}");return;}removeAdmin(m);if(!saveSec()){webServer.send(500,"application/json","{\"ok\":false}");return;}webServer.send(200,"application/json","{\"ok\":true}");}
 void secList(){if(!needAdmin())return;String j="{\"ssid\":\""+jsonEscape(wifiSsid)+"\",\"admins\":[";for(int i=0;i<adminCount;i++){if(i)j+=",";j+="{\"mac\":\""+adminMacs[i]+"\",\"name\":\""+jsonEscape(adminNames[i])+"\",\"surname\":\""+jsonEscape(adminSurnames[i])+"\"}";}j+="],\"white\":[";for(int i=0;i<whiteCount;i++){if(i)j+=",";j+="\""+whiteMacs[i]+"\"";}j+="],\"black\":[";for(int i=0;i<blackCount;i++){if(i)j+=",";j+="\""+blackMacs[i]+"\"";}j+="],\"whiteOn\":"+String(whiteFilterEnabled?"true":"false")+",\"blackOn\":"+String(blackFilterEnabled?"true":"false")+"}";webServer.send(200,"application/json",j);}
 bool secAllowed(String m){return isAdmin(m)||(!whiteFilterEnabled&&!blackFilterEnabled)||(whiteFilterEnabled&&hasMac(m,whiteMacs,whiteCount))||(blackFilterEnabled&&!hasMac(m,blackMacs,blackCount));}
@@ -323,7 +323,7 @@ void secEnforceConnected(){if(whiteFilterEnabled||blackFilterEnabled){esp_err_t 
 void secMac(){if(!needAdmin())return;String m=normMac(webServer.arg("mac")),l=webServer.arg("list"),a=webServer.arg("action");if(!m.length()||(l!="white"&&l!="black")||isAdmin(m)){webServer.send(400,"application/json","{\"ok\":false}");return;}String*arr=l=="white"?whiteMacs:blackMacs;uint8_t&n=l=="white"?whiteCount:blackCount;if(a=="remove")removeMac(m,arr,n);else if(a=="add"&&n<24){if(!hasMac(m,arr,n))arr[n++]=m;if(l=="white")removeMac(m,blackMacs,blackCount);else removeMac(m,whiteMacs,whiteCount);}else{webServer.send(409,"application/json","{\"ok\":false}");return;}if(!saveSec()){webServer.send(500,"application/json","{\"ok\":false}");return;}secEnforceConnected();webServer.send(200,"application/json","{\"ok\":true}");}
 void secFilter(){if(!needAdmin())return;String m=webServer.arg("mode");bool on=webServer.arg("enabled")=="1";if(m=="white"){if(on&&!whiteCount){webServer.send(409,"application/json","{\"ok\":false,\"error\":\"empty_whitelist\"}");return;}whiteFilterEnabled=on;if(on)blackFilterEnabled=false;}else if(m=="black"){blackFilterEnabled=on;if(on)whiteFilterEnabled=false;}else{webServer.send(400,"application/json","{}");return;}if(!saveSec()){webServer.send(500,"application/json","{\"ok\":false}");return;}secEnforceConnected();webServer.send(200,"application/json","{\"ok\":true}");}
 void secPublicReset(){if(!needAdmin())return;if(publicResetRequested||physicalConfirmKind){webServer.send(409,"application/json","{\"ok\":false}");return;}publicResetRequested=true;webServer.send(202,"application/json","{\"ok\":true,\"physical_confirmation_required\":true}");}
-void secWifi(){if(!needAdmin())return;String n=webServer.arg("ssid"),p=webServer.arg("password");n.trim();if(!n.length()||n.length()>32||(p.length()&&(p.length()<8||p.length()>63))){webServer.send(400,"application/json","{\"ok\":false,\"error\":\"invalid_wifi\"}");return;}String os=wifiSsid,op=wifiPassword;wifiSsid=n;if(p.length())wifiPassword=p;if(!saveSec()){wifiSsid=os;wifiPassword=op;webServer.send(500,"application/json","{\"ok\":false,\"error\":\"save_failed\"}");return;}wifiRestartPending=true;wifiRestartAt=millis()+6500;webServer.sendHeader("Cache-Control","no-store");webServer.send(202,"application/json","{\"ok\":true,\"reconnect_required\":true,\"restart_delay_ms\":6500}");}
+void secWifi(){if(!needAdmin())return;String n=webServer.arg("ssid"),p=webServer.arg("password");n.trim();if(!n.length()||n.length()>32||(p.length()&&(p.length()<8||p.length()>63))){webServer.send(400,"application/json","{\"ok\":false,\"error\":\"invalid_wifi\"}");return;}String nextPassword=p.length()?p:wifiPassword;if(!securityPrefs.begin("padhsec",false)){webServer.send(500,"application/json","{\"ok\":false,\"error\":\"storage_unavailable\"}");return;}size_t sw=securityPrefs.putString("ssid",n);size_t pw=securityPrefs.putString("wifipw",nextPassword);String savedSsid=securityPrefs.getString("ssid",""),savedPassword=securityPrefs.getString("wifipw","");securityPrefs.end();if(!sw||!pw||savedSsid!=n||savedPassword!=nextPassword){webServer.send(500,"application/json","{\"ok\":false,\"error\":\"storage_write_failed\"}");return;}wifiSsid=n;wifiPassword=nextPassword;wifiRestartPending=true;wifiRestartAt=millis()+6500;webServer.sendHeader("Cache-Control","no-store");webServer.send(202,"application/json","{\"ok\":true,\"reconnect_required\":true,\"restart_delay_ms\":6500}");}
 uint8_t knownDeviceIndex(String m){for(int i=0;i<knownDeviceCount;i++)if(knownDeviceMacs[i]==m)return i;return 255;}
 bool secMacConnected(String m,const wifi_sta_list_t& st){for(int i=0;i<st.num;i++)if(macText(st.sta[i].mac)==m)return true;return false;}
 void secStations(){wifi_sta_list_t st={};wifi_sta_mac_ip_list_t ips={};esp_wifi_ap_get_sta_list(&st);esp_wifi_ap_get_sta_list_with_ip(&st,&ips);String clientIp=webServer.client().remoteIP().toString();String j="{\"ssid\":\""+jsonEscape(wifiSsid)+"\",\"adminCount\":"+String(adminCount)+",\"thisClientIp\":\""+clientIp+"\",\"stations\":[";for(int i=0;i<st.num;i++){if(i)j+=",";String m=macText(st.sta[i].mac);uint8_t k=knownDeviceIndex(m);int ai=-1;for(int z=0;z<adminCount;z++)if(adminMacs[z]==m){ai=z;break;}String ip=(i<ips.num)?IPAddress(ips.sta[i].ip.addr).toString():"";j+="{\"mac\":\""+m+"\",\"ip\":\""+ip+"\",\"rssi\":"+String(st.sta[i].rssi)+",\"admin\":"+String(ai>=0?"true":"false")+",\"adminName\":\""+(ai>=0?jsonEscape(adminNames[ai]):"")+"\",\"adminSurname\":\""+(ai>=0?jsonEscape(adminSurnames[ai]):"")+"\",\"name\":\""+(k<24?jsonEscape(knownDeviceNames[k]):"")+"\",\"type\":\""+(k<24?jsonEscape(knownDeviceTypes[k]):"")+"\",\"known\":"+String(k<24?"true":"false")+"}";}j+="],\"saved\":[";for(int i=0;i<knownDeviceCount;i++){if(i)j+=",";j+="{\"mac\":\""+knownDeviceMacs[i]+"\",\"name\":\""+jsonEscape(knownDeviceNames[i])+"\",\"type\":\""+jsonEscape(knownDeviceTypes[i])+"\",\"connected\":"+String(secMacConnected(knownDeviceMacs[i],st)?"true":"false")+",\"admin\":"+String(isAdmin(knownDeviceMacs[i])?"true":"false")+"}";}j+="]}";webServer.send(200,"application/json",j);}
@@ -421,46 +421,49 @@ uint32_t lastAlarmPollMs = 0;
 
 AudioGeneratorMP3* mp3 = nullptr;
 AudioFileSourceSD* audioFile = nullptr;
-// DSP-capable I2S output: three-band tone control is applied to decoded PCM.
+// Three real peaking biquad filters (RBJ) on decoded PCM: bass 100 Hz,
+ // mid 1 kHz, treble 8 kHz. Each band has an adjustable +/-12 dB range.
 class PadhanisAudioOutputI2SEQ : public AudioOutputI2S {
-public:
-  float bass = 0.0f, mid = 0.0f, treble = 0.0f; // dB, -12..+12
-  float gb=0.0f, gm=0.0f, gt=0.0f;
-  bool enabled=true;
-  float low[2] = {0,0}, midLow[2] = {0,0};
-  float playbackSpeed = 1.0f;
-  // Output-frame phase accumulator. Supports both slower (0.5x) and faster
-  // playback without changing the I2S clock or allocating in the callback.
-  float speedAccumulator = 0.0f;
-  void SetPlaybackSpeed(float factor) {
-    playbackSpeed = constrain(factor, 0.5f, 2.0f);
-    speedAccumulator = 0.0f;
+  struct Biquad { float b0=1,b1=0,b2=0,a1=0,a2=0; };
+  Biquad bands[3];
+  float x1[3][2]={},x2[3][2]={},y1[3][2]={},y2[3][2]={};
+  void designBand(uint8_t index,float frequency,float gainDb,float q) {
+    const float sampleRate=44100.0f;
+    const float A=powf(10.0f,gainDb/40.0f);
+    const float w=2.0f*3.14159265358979323846f*frequency/sampleRate;
+    const float cw=cosf(w),sw=sinf(w),alpha=sw/(2.0f*q);
+    const float a0=1.0f+alpha/A;
+    bands[index].b0=(1.0f+alpha*A)/a0;
+    bands[index].b1=(-2.0f*cw)/a0;
+    bands[index].b2=(1.0f-alpha*A)/a0;
+    bands[index].a1=(-2.0f*cw)/a0;
+    bands[index].a2=(1.0f-alpha/A)/a0;
   }
-  void SetEQ(float b, float m, float t, bool on=true) { bass=b; mid=m; treble=t; enabled=on; gb=powf(10.0f,b/20.0f)-1.0f; gm=powf(10.0f,m/20.0f)-1.0f; gt=powf(10.0f,t/20.0f)-1.0f; }
+public:
+  float bass=0.0f,mid=0.0f,treble=0.0f;
+  bool enabled=true;
+  float playbackSpeed=1.0f,speedAccumulator=0.0f;
+  void SetPlaybackSpeed(float factor) { playbackSpeed=constrain(factor,0.5f,2.0f);speedAccumulator=0.0f; }
+  void SetEQ(float b,float m,float t,bool on=true) {
+    bass=constrain(b,-12.0f,12.0f);mid=constrain(m,-12.0f,12.0f);treble=constrain(t,-12.0f,12.0f);enabled=on;
+    designBand(0,100.0f,bass,0.80f);designBand(1,1000.0f,mid,0.85f);designBand(2,8000.0f,treble,0.80f);
+  }
   bool ConsumeSample(int16_t sample[2]) override {
-    // Number of output frames per decoded input frame: 2 at 0.5x,
-    // 1 at 1x, and alternating frame drops at 1.5x / 2x.
-    speedAccumulator += 1.0f / playbackSpeed;
-    uint8_t outputFrames = (uint8_t)speedAccumulator;
-    speedAccumulator -= outputFrames;
-    if (outputFrames == 0) return true;
-
-    int16_t processed[2] = {sample[0], sample[1]};
-    if (!enabled) { for(uint8_t n=0;n<outputFrames;n++){ int16_t frame[2]={processed[0],processed[1]}; if(!AudioOutputI2S::ConsumeSample(frame)) return false; } return true; }
-    const float aLow=0.025f, aMid=0.22f;
-    for(int c=0;c<2;c++) {
-      float x=(float)processed[c];
-      low[c] += aLow*(x-low[c]);
-      midLow[c] += aMid*(x-midLow[c]);
-      float lo=low[c], md=midLow[c]-low[c], hi=x-midLow[c];
-      float y=x + gb*lo + gm*md + gt*hi;
-      if(y>32767)y=32767; if(y<-32768)y=-32768;
-      processed[c]=(int16_t)y;
+    speedAccumulator+=1.0f/playbackSpeed;
+    uint8_t outputFrames=(uint8_t)speedAccumulator;speedAccumulator-=outputFrames;
+    if(outputFrames==0)return true;
+    int16_t processed[2]={sample[0],sample[1]};
+    if(enabled)for(uint8_t c=0;c<2;c++){
+      float value=(float)processed[c];
+      for(uint8_t k=0;k<3;k++){
+        const Biquad& q=bands[k];
+        float out=q.b0*value+q.b1*x1[k][c]+q.b2*x2[k][c]-q.a1*y1[k][c]-q.a2*y2[k][c];
+        x2[k][c]=x1[k][c];x1[k][c]=value;y2[k][c]=y1[k][c];y1[k][c]=out;value=out;
+      }
+      if(value>32767.0f)value=32767.0f;if(value<-32768.0f)value=-32768.0f;
+      processed[c]=(int16_t)value;
     }
-    for(uint8_t n=0;n<outputFrames;n++) {
-      int16_t frame[2] = {processed[0], processed[1]};
-      if(!AudioOutputI2S::ConsumeSample(frame)) return false;
-    }
+    for(uint8_t n=0;n<outputFrames;n++){int16_t frame[2]={processed[0],processed[1]};if(!AudioOutputI2S::ConsumeSample(frame))return false;}
     return true;
   }
 };
@@ -1801,6 +1804,14 @@ select{border-color:#c9bea4!important;color-scheme:light}
   bottom:38px !important;
 }
 
+
+/* Strongly scoped final overrides for program/alarm menus and green checks. */
+#today .file-actions button,#alarms .alarm-actions button,#alarms .file-actions button{color:#302b22!important;background:#f3eddf!important;border:1px solid #e3d7bd!important;text-shadow:none!important}
+#today .file-actions button.danger,#alarms .alarm-actions button.danger,#alarms .file-actions button.danger{color:#b4232d!important;background:#fde8e8!important;border-color:#efb5b8!important}
+#secWhite,#secBlack,#secPanel input[type="checkbox"]{accent-color:#319b65!important}
+.field input[type="checkbox"]:checked,.modes input[type="checkbox"]:checked{background:#319b65!important;border-color:#278653!important}
+.password-visibility svg{width:21px;height:21px;display:block;margin:auto;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+
 </style>
 </head>
 <body>
@@ -1902,8 +1913,8 @@ select{border-color:#c9bea4!important;color-scheme:light}
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const h=(t,a,...c)=>{const e=document.createElement(t);for(const k in a||{}){const v=a[k];if(k==='class')e.className=v;else if(k.slice(0,2)==='on')e.addEventListener(k.slice(2),v);else e.setAttribute(k,v)}for(const x of c){if(x instanceof Node)e.append(x);else e.append(document.createTextNode(String(x)))}return e};
 const fa=n=>Number(n).toLocaleString('fa-IR');
-// Add an accessible show/hide control to every password field.
-(()=>{document.querySelectorAll('input[type="password"]').forEach(input=>{if(input.dataset.visibilityControl)return;input.dataset.visibilityControl='1';const wrap=document.createElement('span');wrap.className='password-field';input.parentNode.insertBefore(wrap,input);wrap.append(input);const toggle=document.createElement('button');toggle.type='button';toggle.className='password-visibility';toggle.textContent='◉';toggle.setAttribute('aria-label','نمایش رمز');toggle.title='نمایش رمز';toggle.addEventListener('click',()=>{const show=input.type==='password';input.type=show?'text':'password';toggle.textContent=show?'◎':'◉';toggle.setAttribute('aria-label',show?'پنهان کردن رمز':'نمایش رمز');toggle.title=show?'پنهان کردن رمز':'نمایش رمز'});wrap.append(toggle)})})();
+// Real eye / eye-off icons for password visibility.
+(()=>{const eyeOpen='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>';const eyeClosed='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18M10.6 5.2A10.8 10.8 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.1 3.8M6.2 6.2C3.5 8 2 12 2 12s3.6 7 10 7c1.4 0 2.7-.3 3.8-.8"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>';document.querySelectorAll('input[type="password"]').forEach(input=>{if(input.dataset.visibilityControl)return;input.dataset.visibilityControl='1';const wrap=document.createElement('span');wrap.className='password-field';input.parentNode.insertBefore(wrap,input);wrap.append(input);const toggle=document.createElement('button');toggle.type='button';toggle.className='password-visibility';toggle.innerHTML=eyeClosed;toggle.setAttribute('aria-label','نمایش رمز');toggle.title='نمایش رمز';toggle.addEventListener('click',()=>{const show=input.type==='password';input.type=show?'text':'password';toggle.innerHTML=show?eyeOpen:eyeClosed;toggle.setAttribute('aria-label',show?'پنهان کردن رمز':'نمایش رمز');toggle.title=show?'پنهان کردن رمز':'نمایش رمز'});wrap.append(toggle)})})();
 const MODE=['once','repeat1','repeatall','shuffle'];
 let RELAY_NAMES=Array.from({length:8},(_,i)=>'رله '+(i+1));
 const TODO=[];
@@ -2058,11 +2069,11 @@ async function secRefresh(){try{const r=await fetch('/api/security/stations');if
  await secRefreshAdmin()}catch(e){$('#secConnected').replaceChildren(secNode('div','empty','دریافت فهرست دستگاه‌ها ناموفق بود.'))}}
 async function secRefreshAdmin(){const token=localStorage.getItem('padh_admin_token');$('#secPanel').hidden=!token;if(!token)return;try{const r=await secCall('/api/security/list');if(!r.ok)throw Error();const d=await r.json();const sr=await fetch('/api/security/stations');const sd=sr.ok?await sr.json():{stations:[]};const connected=new Set((sd.stations||[]).map(x=>x.mac));$('#secSSID').value=d.ssid||'';$('#secWhite').checked=!!d.whiteOn;$('#secBlack').checked=!!d.blackOn;$('#secLists').replaceChildren();for(const [kind,arr] of [['white',d.white],['black',d.black]]){const card=secNode('div','item');card.append(secNode('strong','',kind==='white'?'فهرست سفید':'فهرست سیاه'));arr.forEach(mac=>{const line=secNode('div','item security-list-member'),label=secNode('span','small',mac),menu=secMenu(mac,{known:false,connected:connected.has(mac),admin:false,adminCount:d.admins.length,listKind:kind}),actions=menu.querySelector('.file-actions');actions.append(secAction(kind==='white'?'انتقال به فهرست سیاه':'انتقال به فهرست سفید',async()=>{const target=kind==='white'?'black':'white';const q=await secCall('/api/security/mac',{mac,list:target,action:'add'});if(q.ok)secRefresh();else toast('انتقال به فهرست دیگر ناموفق بود',true)}),secAction('حذف از فهرست',async()=>{const q=await secCall('/api/security/mac',{mac,list:kind,action:'remove'});if(q.ok)secRefresh();else toast('حذف MAC ناموفق بود',true)}));line.append(label,menu);card.append(line)});$('#secLists').append(card)}$('#secAdmins').replaceChildren();d.admins.forEach(admin=>{const row=secNode('div','item admin-row'),label=[admin.name,admin.surname].filter(Boolean).join(' '),info=secNode('div','nm');info.append(secNode('strong','',label||'مدیر بدون نام'),secNode('div','small muted',admin.mac));row.append(info);if(d.admins.length>1){const menu=secNode('details','file-menu'),sum=secNode('summary','','⋮'),actions=secNode('div','file-actions');menu.append(sum,actions);actions.append(secAction('حذف از مدیران',async()=>{if(!confirm('این دستگاه از مدیران حذف شود؟'))return;const q=await secCall('/api/security/admin/delete',{mac:admin.mac});if(q.ok)secRefresh();else toast('حذف مدیر ناموفق بود',true)}));row.append(menu)}$('#secAdmins').append(row)})}catch(e){localStorage.removeItem('padh_admin_token');$('#secPanel').hidden=true;$('#secAdminHint').textContent='نشست مدیریت فعال نیست. برای بازیابی دسترسی، در فهرست دستگاه‌های متصل، منوی سه‌نقطه دستگاهی را که قبلاً مدیر شده باز کنید و «ورود به‌عنوان مدیر» را بزنید. تا پیش از ورود مدیر، ویرایش نام، تنظیمات Wi-Fi و فهرست‌های سفید و سیاه قفل می‌مانند.';if(page==='settings'){location.hash='#connections';toast('نشست مدیریت منقضی شده است؛ از منوی دستگاه مدیر دوباره وارد شوید.',true)}else toast('نشست مدیریت فعال نیست؛ برای ویرایش دستگاه‌ها ابتدا از منوی سه‌نقطه دستگاه مدیر وارد شوید.',true)}}
 $('#secRefreshBtn')?.addEventListener('click',secRefresh);
-$('#secSaveWifi')?.addEventListener('click',async()=>{const b=$('#secSaveWifi'),old=b.textContent,ssid=$('#secSSID').value.trim(),pw=$('#secWifiPw').value;b.disabled=true;b.textContent='در حال ذخیره…';try{const r=await secCall('/api/security/wifi',{ssid,password:pw});const v=await r.json();if(!r.ok||!v.ok)throw Error(v.error||'save_failed');$('#secWifiPw').value='';toast('نام و رمز جدید ذخیره شد. پس از چند ثانیه شبکه با مشخصات جدید بالا می‌آید؛ فقط در صورت تغییر نام یا رمز، دوباره به شبکه متصل شوید.')}catch(e){toast(e.message==='save_failed'?'ذخیره در حافظه داخلی ESP32 ناموفق بود.':'ذخیره Wi-Fi ناموفق بود؛ نام شبکه و رمز را بررسی کنید.',true)}finally{b.disabled=false;b.textContent=old}});
+$('#secSaveWifi')?.addEventListener('click',async()=>{const b=$('#secSaveWifi'),old=b.textContent,ssid=$('#secSSID').value.trim(),pw=$('#secWifiPw').value;b.disabled=true;b.textContent='در حال ذخیره…';try{const r=await secCall('/api/security/wifi',{ssid,password:pw});const v=await r.json();if(!r.ok||!v.ok)throw Error(v.error||'save_failed');$('#secWifiPw').value='';toast('نام و رمز جدید ذخیره شد. پس از چند ثانیه شبکه با مشخصات جدید بالا می‌آید؛ فقط در صورت تغییر نام یا رمز، دوباره به شبکه متصل شوید.')}catch(e){toast(e.message==='invalid_wifi'?'نام شبکه یا طول رمز Wi-Fi معتبر نیست.':e.message==='storage_write_failed'?'نوشتن تنظیمات Wi-Fi در حافظه داخلی انجام نشد.':'ذخیره Wi-Fi ناموفق بود؛ نام شبکه و رمز را بررسی کنید.',true)}finally{b.disabled=false;b.textContent=old}});
 $('#secWhite')?.addEventListener('change',async e=>{try{const r=await secCall('/api/security/filter',{mode:'white',enabled:e.target.checked?'1':'0'});if(!r.ok)throw Error();$('#secBlack').checked=false;secRefresh()}catch(x){e.target.checked=false;toast('فعال‌سازی فهرست سفید ناموفق بود',true)}});
 $('#secBlack')?.addEventListener('change',async e=>{try{const r=await secCall('/api/security/filter',{mode:'black',enabled:e.target.checked?'1':'0'});if(!r.ok)throw Error();$('#secWhite').checked=false;secRefresh()}catch(x){e.target.checked=false;toast('فعال‌سازی فهرست سیاه ناموفق بود',true)}});
 $('#secPublicReset')?.addEventListener('click',async()=>{if(!confirm('همه مدیران و فهرست‌های سفید و سیاه پاک شوند؟'))return;try{const r=await secCall('/api/security/public-reset',{});if(!r.ok)throw Error();toast('درخواست ارسال شد؛ روی نمایشگر دستگاه تأیید کنید')}catch(e){toast('درخواست بازگردانی ناموفق بود',true)}});
-$('#secChange')?.addEventListener('click',async()=>{try{const n=$('#secNew').value;const r=await secCall('/api/security/password',{current:$('#secOld').value,next:n,repeat:$('#secAgain').value});if(!r.ok)throw Error();$('#secPwLogin').value=n;$('#secOld').value=$('#secNew').value=$('#secAgain').value='';toast('رمز مشترک مدیران تغییر کرد')}catch(e){toast('تغییر رمز مدیران ناموفق بود',true)}});
+$('#secChange')?.addEventListener('click',async()=>{try{const n=$('#secNew').value;const r=await secCall('/api/security/password',{current:$('#secOld').value,next:n,repeat:$('#secAgain').value});const v=await r.json();if(!r.ok||!v.ok)throw Error(v.error||'password_change_failed');$('#secPwLogin').value=n;$('#secOld').value=$('#secNew').value=$('#secAgain').value='';toast('رمز مشترک مدیران تغییر کرد')}catch(e){toast(e.message==='invalid_password_change'?'رمز فعلی، تکرار رمز یا طول رمز جدید معتبر نیست.':'تغییر رمز مدیران ناموفق بود؛ ذخیره‌سازی را بررسی کنید.',true)}});
 /* خروج از مدیریت از منوی سه‌نقطه دستگاه مدیر انجام می‌شود. */
 if(localStorage.getItem('padh_admin_token'))secRefresh();
 </script>
