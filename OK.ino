@@ -2756,6 +2756,10 @@ bool musicUiRedrawPending = true;
 bool musicUiHomePending = false;
 bool relayTftPage=false;
 uint8_t relayTftSelection=0;
+uint8_t tftMenuState=0; // 0=normal, 1=menu, 2=display, 3=alarms, 4=connection
+uint8_t tftMenuSelection=0;
+uint8_t tftAlarmSelection=0;
+bool tftMenuFrameReady=false;
 uint8_t joyClickCount=0;
 uint32_t joyLastClickMs=0;
 const uint32_t JOY_CLICK_WINDOW_MS=2000;
@@ -2845,10 +2849,61 @@ void drawRelayTftScreen(bool force=false){
   for(uint8_t i=0;i<8;i++){bool state=(active&(1U<<i))!=0;if(tftCachedRelayState[i]!=(state?1:0)||tftCachedRelayNames[i]!=relayNames[i]||tftCachedRelaySelection==(int)i||relayTftSelection==i)drawRelayCell(i,active);}
   tftCachedRelaySelection=relayTftSelection;
 }
+void drawTftMenuPage(){
+  tft.fillScreen(TFT_BLACK);tft.fillRect(TFT_UI_X,0,TFT_UI_W,28,TFT_DARKCYAN);
+  tft.setTextColor(TFT_WHITE,TFT_DARKCYAN);tft.setTextSize(2);tft.setCursor(TFT_UI_X+8,6);tft.print("PADHANIS");
+  const char* labels[4]={"DISPLAY SETTINGS","CHECK ALARMS","CONNECT TO DEVICE","BACK"};
+  for(uint8_t i=0;i<4;i++){int y=48+i*42;bool sel=i==tftMenuSelection;uint16_t bg=sel?TFT_DARKCYAN:TFT_BLACK;
+    tft.fillRoundRect(TFT_UI_X+5,y,TFT_UI_W-10,32,6,bg);tft.drawRoundRect(TFT_UI_X+5,y,TFT_UI_W-10,32,6,sel?TFT_YELLOW:TFT_DARKGREY);
+    tft.setTextSize(1);tft.setTextColor(sel?TFT_WHITE:TFT_LIGHTGREY,bg);tft.setCursor(TFT_UI_X+14,y+12);tft.print(labels[i]);}
+  tft.setTextSize(1);tft.setTextColor(TFT_CYAN,TFT_BLACK);tft.setCursor(TFT_UI_X+5,226);tft.print("UP/DOWN SELECT  CLICK ENTER");
+}
+void drawTftDisplaySettings(){
+  tft.fillScreen(TFT_BLACK);tft.fillRect(TFT_UI_X,0,TFT_UI_W,28,TFT_DARKCYAN);
+  tft.setTextColor(TFT_WHITE,TFT_DARKCYAN);tft.setTextSize(2);tft.setCursor(TFT_UI_X+8,6);tft.print("DISPLAY");
+  tft.setTextSize(1);tft.setTextColor(TFT_WHITE,TFT_BLACK);
+  tft.setCursor(TFT_UI_X+8,54);tft.printf("Brightness: %u%%",(unsigned)(displayBrightness*100/255));
+  tft.drawRoundRect(TFT_UI_X+8,72,TFT_UI_W-16,12,4,TFT_DARKGREY);tft.fillRoundRect(TFT_UI_X+10,74,(TFT_UI_W-20)*(displayBrightness-5)/250,8,3,TFT_CYAN);
+  tft.setCursor(TFT_UI_X+8,108);tft.printf("Always On: %s",displayAlwaysOn?"ON":"OFF");
+  tft.setCursor(TFT_UI_X+8,140);tft.printf("Auto off: %u min",(unsigned)displayTimeoutMinutes);
+  tft.setTextColor(TFT_CYAN,TFT_BLACK);tft.setCursor(TFT_UI_X+8,190);tft.print("UP/DOWN: BRIGHTNESS");
+  tft.setCursor(TFT_UI_X+8,204);tft.print("LEFT/RIGHT: TIMEOUT");
+  tft.setCursor(TFT_UI_X+8,226);tft.print("CLICK: ALWAYS ON  3 CLICKS: BACK");
+}
+void drawTftAlarmList(){
+  tft.fillScreen(TFT_BLACK);tft.fillRect(TFT_UI_X,0,TFT_UI_W,28,TFT_DARKCYAN);
+  tft.setTextColor(TFT_WHITE,TFT_DARKCYAN);tft.setTextSize(2);tft.setCursor(TFT_UI_X+8,6);tft.print("ALARMS");
+  tft.setTextSize(1);
+  if(!sdReady||alarmCount==0){tft.setTextColor(TFT_LIGHTGREY,TFT_BLACK);tft.setCursor(TFT_UI_X+8,72);tft.print(!sdReady?"SD CARD UNAVAILABLE":"NO ALARMS SAVED");}
+  else{
+    if(tftAlarmSelection>=alarmCount)tftAlarmSelection=alarmCount-1;
+    int first=(tftAlarmSelection/5)*5;
+    for(int row=0;row<5&&first+row<alarmCount;row++){int ix=first+row;const AlarmItem& a=alarms[ix];int y=40+row*34;bool sel=ix==tftAlarmSelection;uint16_t bg=sel?TFT_DARKCYAN:TFT_BLACK;
+      tft.fillRoundRect(TFT_UI_X+4,y,TFT_UI_W-8,28,4,bg);tft.setTextColor(sel?TFT_WHITE:TFT_LIGHTGREY,bg);tft.setCursor(TFT_UI_X+10,y+5);String nm=a.name;if(nm.length()>16)nm=nm.substring(0,16);tft.print(nm);
+      tft.setCursor(TFT_UI_X+10,y+17);tft.printf("%s  %s",a.time.c_str(),a.enabled?"ON":"OFF");}
+  }
+  tft.setTextColor(TFT_CYAN,TFT_BLACK);tft.setCursor(TFT_UI_X+5,226);tft.print("UP/DOWN SELECT  CLICK TOGGLE");
+}
+void drawTftConnection(){
+  tft.fillScreen(TFT_BLACK);tft.fillRect(TFT_UI_X,0,TFT_UI_W,28,TFT_DARKCYAN);
+  tft.setTextColor(TFT_WHITE,TFT_DARKCYAN);tft.setTextSize(2);tft.setCursor(TFT_UI_X+8,6);tft.print("CONNECT");
+  tft.setTextSize(1);tft.setTextColor(TFT_WHITE,TFT_BLACK);
+  tft.setCursor(TFT_UI_X+8,48);tft.print("Wi-Fi:");tft.setCursor(TFT_UI_X+8,62);tft.print(AP_SSID);
+  tft.setCursor(TFT_UI_X+8,88);tft.print("Password:");tft.setCursor(TFT_UI_X+8,102);tft.print(AP_PASS);
+  tft.setCursor(TFT_UI_X+8,128);tft.print("Device address:");
+  tft.setCursor(TFT_UI_X+8,142);if(WiFi.getMode()==WIFI_AP)tft.print("http://"+WiFi.softAPIP().toString());else tft.print("Wi-Fi AP OFF");
+  tft.setTextColor(TFT_YELLOW,TFT_BLACK);tft.setCursor(TFT_UI_X+8,178);tft.print("QR CODE NOT AVAILABLE");
+  tft.setTextColor(TFT_CYAN,TFT_BLACK);tft.setCursor(TFT_UI_X+8,226);tft.print("3 CLICKS: BACK");
+}
 void serviceTftUi(){
   serviceTftPower();if(!displayIsAwake)return;
-  if(displayNeedsRedraw){tftMusicFrameReady=false;tftRelayFrameReady=false;musicUiRedrawPending=true;displayNeedsRedraw=false;}
-  if(relayTftPage){if(!tftRelayFrameReady||musicUiRedrawPending)drawRelayTftScreen(!tftRelayFrameReady);else drawRelayTftScreen(false);}
+  if(displayNeedsRedraw){tftMusicFrameReady=false;tftRelayFrameReady=false;tftMenuFrameReady=false;musicUiRedrawPending=true;displayNeedsRedraw=false;}
+  if(tftMenuState){
+    if(!tftMenuFrameReady||musicUiRedrawPending){
+      if(tftMenuState==1)drawTftMenuPage();else if(tftMenuState==2)drawTftDisplaySettings();else if(tftMenuState==3)drawTftAlarmList();else if(tftMenuState==4)drawTftConnection();
+      tftMenuFrameReady=true;
+    }
+  }else if(relayTftPage){if(!tftRelayFrameReady||musicUiRedrawPending)drawRelayTftScreen(!tftRelayFrameReady);else drawRelayTftScreen(false);}
   else{if(!tftMusicFrameReady||musicUiRedrawPending)drawMusicTftScreen(!tftMusicFrameReady);else drawMusicTftScreen(false);}
   musicUiRedrawPending=false;
 }
@@ -2887,15 +2942,28 @@ void processJoystick(){
   if(dir||digitalRead(JOY_SW_PIN)==LOW)wakeTftDisplay();
   if(neutral){if(!joyNeutralSinceMs)joyNeutralSinceMs=now;if(now-joyNeutralSinceMs>=JOY_NEUTRAL_STABLE_MS){joyLastDirection=0;joyCandidateDirection=0;joyCandidateSinceMs=0;}}else joyNeutralSinceMs=0;
   if(dir&&joyLastDirection==0){if(dir!=joyCandidateDirection){joyCandidateDirection=dir;joyCandidateSinceMs=now;}else if(now-joyCandidateSinceMs>=JOY_DIRECTION_STABLE_MS){joyLastDirection=dir;joyCandidateDirection=0;joyCandidateSinceMs=0;
-    if(relayTftPage){uint8_t row=relayTftSelection/4,col=relayTftSelection%4;if(dir==-1)col=(col+3)%4;else if(dir==1)col=(col+1)%4;else if(dir==2||dir==3)row=1-row;relayTftSelection=(uint8_t)(row*4+col);musicUiRedrawPending=true;}
+    if(tftMenuState==1){if(dir==2)tftMenuSelection=(tftMenuSelection+3)%4;else if(dir==3)tftMenuSelection=(tftMenuSelection+1)%4;musicUiRedrawPending=true;}
+    else if(tftMenuState==2){if(dir==2)displayBrightness=constrain((int)displayBrightness+5,5,255);else if(dir==3)displayBrightness=constrain((int)displayBrightness-5,5,255);else if(dir==-1)displayTimeoutMinutes=constrain((int)displayTimeoutMinutes-1,1,120);else if(dir==1)displayTimeoutMinutes=constrain((int)displayTimeoutMinutes+1,1,120);applyTftBrightness(displayBrightness);saveDisplaySettings();musicUiRedrawPending=true;}
+    else if(tftMenuState==3){if(alarmCount>0){if(dir==2)tftAlarmSelection=(tftAlarmSelection+alarmCount-1)%alarmCount;else if(dir==3)tftAlarmSelection=(tftAlarmSelection+1)%alarmCount;}musicUiRedrawPending=true;}
+    else if(tftMenuState==4){musicUiRedrawPending=true;}
+    else if(relayTftPage){uint8_t row=relayTftSelection/4,col=relayTftSelection%4;if(dir==-1)col=(col+3)%4;else if(dir==1)col=(col+1)%4;else if(dir==2||dir==3)row=1-row;relayTftSelection=(uint8_t)(row*4+col);musicUiRedrawPending=true;}
     else{int gi=(dir==2?0:dir==3?1:dir==-1?2:3);uint8_t a=joyActionMap[gi];selectJoystickAction(a);joyVolumeHoldSinceMs=(a==2||a==3)?now:0;joyVolumeRepeatMs=0;musicUiRedrawPending=true;}
     Serial.printf("[JOY] dir=%d x=%d y=%d\n",dir,x,y);
   }}else if(!dir){joyCandidateDirection=0;joyCandidateSinceMs=0;}
-  if(!relayTftPage&&joyLastDirection&&dir==joyLastDirection){int gi=joyLastDirection==2?0:joyLastDirection==3?1:joyLastDirection==-1?2:3;uint8_t a=joyActionMap[gi];if(a==2||a==3){if(!joyVolumeHoldSinceMs){joyVolumeHoldSinceMs=now;joyVolumeRepeatMs=0;}if(now-joyVolumeHoldSinceMs>=JOY_VOLUME_HOLD_DELAY_MS&&(!joyVolumeRepeatMs||now-joyVolumeRepeatMs>=JOY_VOLUME_REPEAT_MS)){portENTER_CRITICAL(&volumeTargetMux);joystickVolumeTarget=constrain(joystickVolumeTarget+(a==3?JOY_VOLUME_STEP:-JOY_VOLUME_STEP),0.0f,1.2f);float target=joystickVolumeTarget;portEXIT_CRITICAL(&volumeTargetMux);AudioCommand c={};c.type=AC_SET_VOLUME;c.gain=target;queueAudioCommand(c);joyVolumeRepeatMs=now;}}}
+  if(!tftMenuState&&!relayTftPage&&joyLastDirection&&dir==joyLastDirection){int gi=joyLastDirection==2?0:joyLastDirection==3?1:joyLastDirection==-1?2:3;uint8_t a=joyActionMap[gi];if(a==2||a==3){if(!joyVolumeHoldSinceMs){joyVolumeHoldSinceMs=now;joyVolumeRepeatMs=0;}if(now-joyVolumeHoldSinceMs>=JOY_VOLUME_HOLD_DELAY_MS&&(!joyVolumeRepeatMs||now-joyVolumeRepeatMs>=JOY_VOLUME_REPEAT_MS)){portENTER_CRITICAL(&volumeTargetMux);joystickVolumeTarget=constrain(joystickVolumeTarget+(a==3?JOY_VOLUME_STEP:-JOY_VOLUME_STEP),0.0f,1.2f);float target=joystickVolumeTarget;portEXIT_CRITICAL(&volumeTargetMux);AudioCommand c={};c.type=AC_SET_VOLUME;c.gain=target;queueAudioCommand(c);joyVolumeRepeatMs=now;}}}
   if(!dir&&neutral){joyVolumeHoldSinceMs=0;joyVolumeRepeatMs=0;}
   bool swDown=digitalRead(JOY_SW_PIN)==LOW;if(swDown&&!joySwitchWasDown){joyButtonDownAt=now;joyButtonHandled=false;}
   if(!swDown&&joySwitchWasDown&&!joyButtonHandled&&now-joyButtonDownAt>35){if(joyClickCount==0)joyFirstClickMs=now;if(joyClickCount<4&&now-joyFirstClickMs<=JOY_CLICK_WINDOW_MS)joyClickCount++;joyLastClickMs=now;}
-  if(!swDown&&joyClickCount&&now-joyLastClickMs>=JOY_SINGLE_CLICK_DELAY_MS){uint8_t clicks=joyClickCount;bool inWindow=(joyLastClickMs-joyFirstClickMs)<=JOY_CLICK_WINDOW_MS;joyClickCount=0;if(clicks>=4&&inWindow){relayTftPage=!relayTftPage;if(relayTftPage){relayTftSelection=0;tftRelayFrameReady=false;}else{tftMusicFrameReady=false;}musicUiRedrawPending=true;joyVolumeHoldSinceMs=0;joyVolumeRepeatMs=0;}else if(clicks==1){if(relayTftPage)queueRelayToggle(relayTftSelection);else selectJoystickAction(joyActionMap[4]);musicUiRedrawPending=true;}}
+  if(!swDown&&joyClickCount&&now-joyLastClickMs>=JOY_SINGLE_CLICK_DELAY_MS){uint8_t clicks=joyClickCount;bool inWindow=(joyLastClickMs-joyFirstClickMs)<=JOY_CLICK_WINDOW_MS;joyClickCount=0;
+    if(clicks==3&&inWindow){if(tftMenuState==0){tftMenuState=1;tftMenuSelection=0;}else if(tftMenuState==1)tftMenuState=0;else tftMenuState=1;tftMenuFrameReady=false;musicUiRedrawPending=true;}
+    else if(clicks>=4&&inWindow&&!tftMenuState){relayTftPage=!relayTftPage;if(relayTftPage){relayTftSelection=0;tftRelayFrameReady=false;}else{tftMusicFrameReady=false;}musicUiRedrawPending=true;joyVolumeHoldSinceMs=0;joyVolumeRepeatMs=0;}
+    else if(clicks==1&&tftMenuState==1){if(tftMenuSelection==0)tftMenuState=2;else if(tftMenuSelection==1)tftMenuState=3;else if(tftMenuSelection==2)tftMenuState=4;else tftMenuState=0;tftMenuFrameReady=false;musicUiRedrawPending=true;}
+    else if(clicks==1&&tftMenuState==2){displayAlwaysOn=!displayAlwaysOn;saveDisplaySettings();if(displayAlwaysOn)wakeTftDisplay();musicUiRedrawPending=true;}
+    else if(clicks==1&&tftMenuState==3&&sdReady&&alarmCount>0){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);if(alarmMutex)xSemaphoreTake(alarmMutex,portMAX_DELAY);int ix=tftAlarmSelection;bool old=alarms[ix].enabled;alarms[ix].enabled=!old;bool conflict=false;if(alarms[ix].enabled){for(int k=0;k<alarmCount;k++)if(k!=ix&&alarms[k].enabled&&alarms[ix].file.length()&&alarms[k].file.length()&&schedulesOverlap(alarms[ix],alarms[k])){conflict=true;break;}}if(conflict||!saveAlarmsToSD())alarms[ix].enabled=old;if(alarmMutex)xSemaphoreGive(alarmMutex);if(sdMutex)xSemaphoreGive(sdMutex);musicUiRedrawPending=true;}
+    else if(clicks==1&&tftMenuState==4){tftMenuState=1;musicUiRedrawPending=true;}
+    else if(clicks==1&&!tftMenuState){if(relayTftPage)queueRelayToggle(relayTftSelection);else selectJoystickAction(joyActionMap[4]);musicUiRedrawPending=true;}
+    tftMenuFrameReady=false;
+  }
   joySwitchWasDown=swDown;
 #endif
 }
