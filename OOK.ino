@@ -2006,9 +2006,9 @@ function req(path,o={},ms=7000){const run=()=>{const c=new AbortController(),t=s
 function route(){page=(location.hash||'#home').slice(1);if(!$('#'+page))page='home';if(page==='settings'&&!secGetToken()){page='connections';history.replaceState(null,'','#connections');toast('تنظیمات دستگاه فقط برای مدیران قابل دسترسی است؛ ابتدا از بخش اتصالات وارد مدیریت شوید.',true)}$('.pg').forEach(s=>s.classList.toggle('on',s.id===page));$('#tabs a').forEach(a=>{const on=a.getAttribute('href')==='#'+page;a.classList.toggle('on',on);if(on)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});const names={home:'داشبورد',player:'پخش موسیقی',alarms:'زنگ‌ها و برنامه‌ها',files:'مدیریت کارت حافظه',today:'برنامه امروز',connections:'اتصالات',settings:'تنظیمات'};$('#pagetitle').textContent=names[page]||names.home;if(page==='home'){loadRelayNames()}else if(page==='alarms'){loadAlarms();loadAlarmFiles();loadTime();loadRelayNames()}else if(page==='player'){loadFiles()}else if(page==='files')loadFiles();else if(page==='today')renderToday();else if(page==='connections')secRefresh();else if(page==='settings'){renderSettings();loadRelayNames();loadJoyMap();loadDisplaySettings();loadJoySensitivity();loadTheme();loadDeviceColors()}}
 $('#tabs a').forEach(a=>a.addEventListener('click',e=>{e.preventDefault();const target=a.getAttribute('href');if(!target)return;if(location.hash===target)route();else location.hash=target;}));
 addEventListener('hashchange',route);
-route();
 void status(2500);
 void loadTime();
+route();
 void loadTheme();
 function toast(m,bad=false){const t=h('div',{class:'toast '+(bad?'bad':'good')},m);$('#toasts').append(t);setTimeout(()=>t.remove(),3200)}
 function setConn(ok,msg){for(const s of ['#conn','#conn2']){const c=$(s);if(c){c.textContent=msg;c.className='pill '+(ok?'ok':'bad')}}}
