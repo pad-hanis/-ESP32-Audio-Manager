@@ -1759,9 +1759,7 @@ input[type=range]{accent-color:#b79d62}
 .color-sample-canvas[hidden]{display:none}.color-sample-canvas{display:block;width:100%;max-height:270px;object-fit:contain;margin:12px 0;border-radius:13px;background:repeating-conic-gradient(#ddd 0% 25%,#fff 0% 50%) 50%/16px 16px;touch-action:pan-y;border:1px solid #e5e3dd;cursor:crosshair}
 .device-color-preview{display:flex;align-items:center;gap:10px;margin:12px 0;padding:10px;border:1px solid #e8e5dd;border-radius:12px;background:#faf9f6;flex-wrap:wrap}.device-color-swatch{width:32px;height:32px;border-radius:9px;border:1px solid rgba(0,0,0,.16);background:#008B8B}.device-color-preview #deviceColorHex{font-family:monospace;font-weight:700;direction:ltr}.device-color-preview #deviceColorTargetLabel{color:#77756f;font-size:12px}
 .upload-card{border:1px solid #d8caa7;background:#fffdf8}.upload-card h2{color:#715e36}
-@font-face{font-family:'PadhanisBNazaninLocal';src:local('B Nazanin'),local('B Nazanin Regular'),local('BNazanin');font-style:normal;font-weight:400;font-display:swap}
-@font-face{font-family:'PadhanisBNazaninLocal';src:local('B Nazanin Bold'),local('BNazanin Bold'),local('BNAZANB');font-style:normal;font-weight:700;font-display:swap}
-@media(min-width:700px){body,body button,body input,body select,body textarea{font-family:'PadhanisBNazaninLocal','Vazirmatn',Tahoma,sans-serif}.top-title-line{gap:16px}.header-clock{font-size:16px;min-width:82px}}
+@media(min-width:700px){body,body button,body input,body select,body textarea{font-family:'B Nazanin',Tahoma,sans-serif}.top-title-line{gap:16px}.header-clock{font-size:16px;min-width:82px}}
 
 /* Cream dropdown surfaces with dark readable text, including native option menus. */
 select, .field select, .item select { color:#302b22 !important; background:#f3eddf !important; border:1px solid #d8cbb0 !important; color-scheme:light; }
