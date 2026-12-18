@@ -204,8 +204,10 @@ bool audioRecoveryStartInProgress = false;
 // Joystick calibration and hysteresis. The stick must move clearly away from
 // center before an action is triggered, and return near center before re-arming.
 int joyCenterX=2048, joyCenterY=2048;
-const int JOY_ACTIVATE_DELTA = 1100; // آستانه تشخیص حرکت عمدی
-const int JOY_RELEASE_DELTA  = 520;  // hysteresis برای بازآماده‌سازی فرمان
+const int JOY_ACTIVATE_DELTA_X = 1100; // آستانه فعال‌سازی محور X
+const int JOY_ACTIVATE_DELTA_Y = 1100; // آستانه فعال‌سازی محور Y
+const int JOY_RELEASE_DELTA_X  = 520;  // محدوده رهاسازی محور X
+const int JOY_RELEASE_DELTA_Y  = 520;  // محدوده رهاسازی محور Y
 const uint32_t JOY_SAMPLE_INTERVAL_MS = 25;
 const uint32_t JOY_NEUTRAL_STABLE_MS = 250;
 const uint32_t JOY_DIRECTION_STABLE_MS = 100;
@@ -2944,8 +2946,8 @@ void processJoystick(){
 #if JOY_ENABLED
   uint32_t now=millis();if(now-joyLastActionMs<JOY_SAMPLE_INTERVAL_MS)return;joyLastActionMs=now;
   int32_t sx=0,sy=0;for(int i=0;i<4;i++){sx+=analogRead(JOY_X_PIN);sy+=analogRead(JOY_Y_PIN);}int x=sx/4,y=sy/4,dx=x-joyCenterX,dy=y-joyCenterY,ax=abs(dx),ay=abs(dy);
-  int dir=0;if(ax>=JOY_ACTIVATE_DELTA||ay>=JOY_ACTIVATE_DELTA){if(ax>=JOY_ACTIVATE_DELTA&&(ay<JOY_ACTIVATE_DELTA||ax>=ay))dir=dx<0?-1:1;else dir=dy<0?2:3;}
-  bool neutral=ax<=JOY_RELEASE_DELTA&&ay<=JOY_RELEASE_DELTA;
+  int dir=0;if(ax>=JOY_ACTIVATE_DELTA_X||ay>=JOY_ACTIVATE_DELTA_Y){if(ax>=JOY_ACTIVATE_DELTA_X&&(ay<JOY_ACTIVATE_DELTA_Y||ax>=ay))dir=dx<0?-1:1;else dir=dy<0?2:3;}
+  bool neutral=ax<=JOY_RELEASE_DELTA_X&&ay<=JOY_RELEASE_DELTA_Y;
   if(dir||digitalRead(JOY_SW_PIN)==LOW)wakeTftDisplay();
   if(neutral){if(!joyNeutralSinceMs)joyNeutralSinceMs=now;if(now-joyNeutralSinceMs>=JOY_NEUTRAL_STABLE_MS){joyLastDirection=0;joyCandidateDirection=0;joyCandidateSinceMs=0;}}else joyNeutralSinceMs=0;
   if(dir&&joyLastDirection==0){if(dir!=joyCandidateDirection){joyCandidateDirection=dir;joyCandidateSinceMs=now;}else if(now-joyCandidateSinceMs>=JOY_DIRECTION_STABLE_MS){joyLastDirection=dir;joyCandidateDirection=0;joyCandidateSinceMs=0;
