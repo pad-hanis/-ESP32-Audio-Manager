@@ -4,18 +4,22 @@
 #include <SPI.h>
 #include <SD.h>
 #include <TFT_eSPI.h>
-#include <TJpg_Decoder.h>
 
 #include <Wire.h>
 #include <RTClib.h>
 #include <time.h>
 #include <sys/time.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include <freertos/queue.h>
+#include <freertos/semphr.h>
 #include "AudioFileSourceSD.h"
 #include "AudioGeneratorMP3.h"
 #include "AudioOutputI2S.h"
 
 // Forward declaration required by Arduino IDE auto-generated prototypes.
 struct AlarmItem;
+struct AudioCommand;
 
 // ============================================================
 // TFT
@@ -35,129 +39,37 @@ const char* AP_PASS = "12345678";
 WebServer webServer(80);
 
 // ============================================================
-// SD CARD - SAME, PREVIOUSLY TESTED WIRING
-// ============================================================
+// SD CARD - existing tested wiring
 #define SD_CS    5
 #define SD_SCK   18
 #define SD_MISO  19
 #define SD_MOSI  23
 
 bool sdReady = false;
-bool musicUiVisible = false;
+uint32_t sdTotalMiBCached = 0;
+uint32_t sdUsedMiBCached = 0;
+String cachedMp3PathsJson = "[]";
 File uploadFile;
-String savedAssetPath = "";
-uint32_t assetCounter = 1;
-bool sdWriteError = false;
-const char* EDITOR_ROOT = "/ESP32_EDITOR";
-const char* ASSET_DIR = "/ESP32_EDITOR/ASSETS";
+bool musicUiVisible = false;
 
-// ============================================================
-// JPEG RAM BUFFER
-// RAM is used for immediate TFT decoding; full images are also
-// streamed to SD so they remain available after power-off.
-// ============================================================
-
-#define MAX_JPEG_SIZE (512UL * 1024UL)
-#define JPEG_HEAP_RESERVE (32UL * 1024UL)
-
-uint8_t* jpgBuffer = nullptr;
-size_t jpgSize = 0;
-size_t jpgCapacity = 0;
-bool uploadBufferError = false;
-
-// ============================================================
-// TFT JPEG CALLBACK
-// ============================================================
-
-bool tftOutput(
-  int16_t x,
-  int16_t y,
-  uint16_t w,
-  uint16_t h,
-  uint16_t* bitmap
-)
-{
-  if (x >= tft.width() || y >= tft.height())
-    return false;
-
-  tft.pushImage(
-    x,
-    y,
-    w,
-    h,
-    bitmap
-  );
-
-  return true;
-}
-
-// Partial JPEG placement: the browser sends only the animated dirty rectangle.
-// The TFT is NOT cleared for these updates.
-
-bool drawRamJpegAt(int16_t x, int16_t y)
-{
-  musicUiVisible = false;
-  if (jpgBuffer == nullptr || jpgSize == 0) return false;
-  uint16_t w = 0, h = 0;
-  if (TJpgDec.getJpgSize(&w, &h, jpgBuffer, jpgSize) != JDR_OK) return false;
-  if (x < 0 || y < 0 || x >= tft.width() || y >= tft.height()) return false;
-  if (x + w > tft.width() || y + h > tft.height()) return false;
-  return TJpgDec.drawJpg(x, y, jpgBuffer, jpgSize) == JDR_OK;
-}
-
-// ============================================================
-// STORAGE INITIALIZATION
-// ============================================================
 void setupStorage()
 {
   Serial.println("[SD] Initializing using the proven SPI pinout...");
   SPI.begin(SD_SCK, SD_MISO, SD_MOSI, SD_CS);
-
-  if (!SD.begin(SD_CS, SPI))
+  if (!SD.begin(SD_CS, SPI) || SD.cardType() == CARD_NONE)
   {
     sdReady = false;
-    Serial.println("[SD] ERROR: card mount failed. Image upload to TFT remains available, but saving is disabled.");
+    Serial.println("[SD] ERROR: SD card unavailable.");
     return;
   }
-
-  uint8_t cardType = SD.cardType();
-  if (cardType == CARD_NONE)
-  {
-    sdReady = false;
-    Serial.println("[SD] No card detected.");
-    return;
-  }
-
-  if (!SD.exists(EDITOR_ROOT) && !SD.mkdir(EDITOR_ROOT))
-    Serial.println("[SD] Could not create editor root directory.");
-  if (!SD.exists(ASSET_DIR) && !SD.mkdir(ASSET_DIR))
-    Serial.println("[SD] Could not create assets directory.");
-  if (!SD.exists("/ESP32_EDITOR/SCENES")) SD.mkdir("/ESP32_EDITOR/SCENES");
-  if (!SD.exists("/ESP32_EDITOR/FONTS")) SD.mkdir("/ESP32_EDITOR/FONTS");
-  if (!SD.exists("/ESP32_EDITOR/VIDEOS")) SD.mkdir("/ESP32_EDITOR/VIDEOS");
-  if (!SD.exists("/ESP32_EDITOR/SYSTEM")) SD.mkdir("/ESP32_EDITOR/SYSTEM");
-
   sdReady = true;
-  uint64_t cardSizeMB = SD.cardSize() / (1024ULL * 1024ULL);
-  uint64_t usedBytes = SD.usedBytes();
-  Serial.printf("[SD] READY | card: %llu MB | used: %llu KB\n",
-                (unsigned long long)cardSizeMB,
-                (unsigned long long)(usedBytes / 1024ULL));
-  Serial.println("[SD] Directories: ASSETS, SCENES, FONTS, VIDEOS, SYSTEM");
+  sdTotalMiBCached = (uint32_t)(SD.totalBytes() / 1048576ULL);
+  sdUsedMiBCached = (uint32_t)(SD.usedBytes() / 1048576ULL);
+  Serial.printf("[SD] READY | card: %llu MB | total=%lu MB used=%lu MB\n",
+    (unsigned long long)(SD.cardSize() / (1024ULL * 1024ULL)),
+    (unsigned long)sdTotalMiBCached,
+    (unsigned long)sdUsedMiBCached);
 }
-
-String createAssetFilename()
-{
-  char path[64];
-  do
-  {
-    snprintf(path, sizeof(path), "/ESP32_EDITOR/ASSETS/IMG_%06lu.jpg",
-             (unsigned long)assetCounter++);
-  }
-  while (SD.exists(path) && assetCounter < 1000000UL);
-  return String(path);
-}
-
 
 // ==================== AUDIO PLAYER SUBSYSTEM ====================
 
@@ -242,7 +154,7 @@ bool audioRecoveryStartInProgress = false;
 // Optional analog joystick defaults; change these pins to match the wiring.
 #define JOY_X_PIN 34
 #define JOY_Y_PIN 35
-#define JOY_SW_PIN 33
+#define JOY_SW_PIN 4
 #define JOY_ENABLED 1
 // Joystick calibration and hysteresis. The stick must move clearly away from
 // center before an action is triggered, and return near center before re-arming.
@@ -282,6 +194,7 @@ int playlistCount = 0;
 int currentIndex = -1;
 
 String currentFolder = "/";
+String cachedCurrentFolderListJson = "[]";
 
 // ============================================================
 // PLAYER STATE
@@ -289,7 +202,7 @@ String currentFolder = "/";
 
 bool playing = false;
 bool paused = false;
-bool uploadActive = false;
+volatile bool uploadActive = false;
 
 String currentTrack = "";
 
@@ -328,6 +241,8 @@ struct AlarmItem
   float gain;
   bool enabled;
   String lastFired;  // persisted minute key to avoid duplicate firing after reset
+  String endTime;
+  uint8_t relayMask;
 };
 
 AlarmItem alarms[MAX_ALARMS];
@@ -338,7 +253,46 @@ String alarmPlaybackPath = "";
 uint8_t alarmRepeatsRemaining = 0;
 float volumeBeforeAlarm = 0.25f;
 uint32_t activeAlarmId = 0;
+#define RELAY_SDA_PIN 16
+#define RELAY_SCL_PIN 17
+#define RELAY_PCF_ADDRESS 0x20
+#define RELAY_NAMES_PATH "/relay_names.cfg"
+TwoWire RelayWire(1);
+String relayNames[8] = {"رله ۱","رله ۲","رله ۳","رله ۴","رله ۵","رله ۶","رله ۷","رله ۸"};
+uint8_t lastRelayOutput = 0xFF;
+bool relayOutputKnown = false;
+SemaphoreHandle_t alarmMutex = nullptr;
+TaskHandle_t relayTaskHandle = nullptr;
 
+// فرمان‌های صوتی فقط در task هسته ۱ اجرا می‌شوند.
+enum AudioCommandType : uint8_t { AC_PLAY, AC_PAUSE, AC_STOP, AC_NEXT, AC_PREVIOUS, AC_PLAY_INDEX, AC_SEEK, AC_TOGGLE, AC_ALARM };
+struct AudioCommand
+{
+  AudioCommandType type;
+  int32_t value;
+  uint32_t bytePosition;
+  float gain;
+  uint8_t repeats;
+  bool acknowledge;
+  char path[192];
+};
+QueueHandle_t audioCommandQueue = nullptr;
+SemaphoreHandle_t audioCommandAck = nullptr;
+SemaphoreHandle_t sdMutex = nullptr;
+TaskHandle_t controlTaskHandle = nullptr;
+TaskHandle_t webTaskHandle = nullptr;
+TaskHandle_t audioTaskHandle = nullptr;
+
+bool queueAudioCommand(const AudioCommand& command, uint32_t waitMs=0);
+bool stopAudioForStorageOperation();
+void controlTask(void* parameter);
+void webTask(void* parameter);
+void audioTask(void* parameter);
+void nextTrack();
+void previousTrack();
+void playCurrent();
+void rebuildMp3PathsCache();
+void rebuildCurrentFolderListCache();
 bool startTrack(String path, uint32_t seekByte = 0);
 void stopAudio(bool preserveAlarmState = false);
 
@@ -561,7 +515,9 @@ String currentMinuteKey(struct tm& t)
 bool validAlarmRecord(const AlarmItem& a)
 {
   if (!a.id || !a.name.length() || !validTimeString(a.time)) return false;
-  if (!safePath(a.file) || !isMP3(a.file)) return false;
+  if (a.relayMask && (!validTimeString(a.endTime) || a.endTime == a.time)) return false;
+  if (!a.file.length() && !a.relayMask) return false;
+  if (a.file.length() && (!safePath(a.file) || !isMP3(a.file))) return false;
   if (a.date.length() && !validDateString(a.date)) return false;
   if (!a.date.length() && (!a.daysMask || (a.daysMask & 0x80))) return false;
   return a.repeatCount>=1 && a.repeatCount<=20 && a.gain>=0.0f && a.gain<=3.0f;
@@ -575,12 +531,15 @@ void loadAlarmsFromSD()
   while (f.available() && alarmCount<MAX_ALARMS)
   {
     String line=f.readStringUntil('\n'); line.trim(); if(!line.length()) continue;
-    String v[10]; if(splitPipeFields(line,v,10)!=10) continue;
+    String v[12]; int fieldCount=splitPipeFields(line,v,12);
+    if(fieldCount!=10 && fieldCount!=12) continue;
     AlarmItem a;
     a.id=(uint32_t)strtoul(v[0].c_str(),nullptr,10); a.name=decodeStorageField(v[1]);
     a.time=decodeStorageField(v[2]); a.file=decodeStorageField(v[3]); a.daysMask=(uint8_t)v[4].toInt();
     a.date=decodeStorageField(v[5]); a.repeatCount=(uint8_t)v[6].toInt(); a.gain=v[7].toFloat();
     a.enabled=(v[8]=="1"); a.lastFired=decodeStorageField(v[9]);
+    a.endTime=(fieldCount==12)?decodeStorageField(v[10]):String("");
+    a.relayMask=(fieldCount==12)?(uint8_t)constrain(v[11].toInt(),0,255):0;
     if(!validAlarmRecord(a)) continue;
     alarms[alarmCount++]=a; if(a.id>=nextAlarmId) nextAlarmId=a.id+1;
   }
@@ -597,7 +556,8 @@ bool saveAlarmsToSD()
     const AlarmItem& a=alarms[i];
     f.print(a.id);f.print('|');f.print(encodeStorageField(a.name));f.print('|');f.print(encodeStorageField(a.time));f.print('|');
     f.print(encodeStorageField(a.file));f.print('|');f.print((int)a.daysMask);f.print('|');f.print(encodeStorageField(a.date));f.print('|');
-    f.print((int)a.repeatCount);f.print('|');f.print(String(a.gain,3));f.print('|');f.print(a.enabled?'1':'0');f.print('|');f.println(encodeStorageField(a.lastFired));
+    f.print((int)a.repeatCount);f.print('|');f.print(String(a.gain,3));f.print('|');f.print(a.enabled?'1':'0');f.print('|');
+    f.print(encodeStorageField(a.lastFired));f.print('|');f.print(encodeStorageField(a.endTime));f.print('|');f.println((int)a.relayMask);
   }
   f.flush(); f.close();
   if(SD.exists(ALARM_BACKUP_PATH)) SD.remove(ALARM_BACKUP_PATH);
@@ -648,28 +608,210 @@ void appendAlarmFileOptions(String& html,const String& folder,int depth,int& cou
   dir.close();
 }
 
+bool queueAudioCommand(const AudioCommand& command, uint32_t waitMs)
+{
+  if(!audioCommandQueue) return false;
+  AudioCommand copy=command;
+  copy.acknowledge=(waitMs>0);
+  if(waitMs>0 && audioCommandAck) xSemaphoreTake(audioCommandAck,0);
+  if(xQueueSend(audioCommandQueue,&copy,pdMS_TO_TICKS(100))!=pdTRUE) return false;
+  if(waitMs==0) return true;
+  return audioCommandAck && xSemaphoreTake(audioCommandAck,pdMS_TO_TICKS(waitMs))==pdTRUE;
+}
+
+bool stopAudioForStorageOperation()
+{
+  // controlTask در زمان اجرای route قفل SD را نگه می‌دارد؛ برای توقف decoder
+  // قفل موقتاً آزاد می‌شود تا task صوتی بتواند فرمان STOP را اجرا کند.
+  if(sdMutex) xSemaphoreGive(sdMutex);
+  AudioCommand c={}; c.type=AC_STOP;
+  const bool stopped=queueAudioCommand(c,2500);
+  if(sdMutex) xSemaphoreTake(sdMutex,portMAX_DELAY);
+  return stopped;
+}
+
 void startAlarmPlayback(const AlarmItem& a)
 {
-  if(uploadActive||!safePath(a.file)||!isMP3(a.file)||!SD.exists(a.file)){Serial.printf("[ALARM] Missing audio for alarm %lu\n",(unsigned long)a.id);return;}
-  volumeBeforeAlarm=volumeGain;volumeGain=a.gain;alarmPlaybackPath=a.file;alarmRepeatsRemaining=a.repeatCount;activeAlarmId=a.id;alarmPlaybackActive=true;
-  Serial.printf("[ALARM] Firing id=%lu name=%s repeat=%u gain=%.2f\n",(unsigned long)a.id,a.name.c_str(),a.repeatCount,a.gain);
-  if(!startTrack(alarmPlaybackPath)){alarmPlaybackActive=false;alarmRepeatsRemaining=0;activeAlarmId=0;volumeGain=volumeBeforeAlarm;Serial.println("[ALARM] Could not start audio");}
+  if(!a.file.length()) return;
+  AudioCommand c={};
+  c.type=AC_ALARM;
+  c.value=(int32_t)a.id;
+  c.gain=a.gain;
+  c.repeats=a.repeatCount;
+  snprintf(c.path,sizeof(c.path),"%s",a.file.c_str());
+  if(!queueAudioCommand(c)) Serial.println("[AUDIO] Alarm command queue full");
 }
+
+
+int relayMinuteOfDay(const String& hhmm)
+{
+  if(!validTimeString(hhmm)) return -1;
+  return hhmm.substring(0,2).toInt()*60 + hhmm.substring(3,5).toInt();
+}
+
+bool relayScheduleActive(const AlarmItem& a, const struct tm& nowFields)
+{
+  if(!a.enabled || !a.relayMask || !validTimeString(a.endTime)) return false;
+  const int startM=relayMinuteOfDay(a.time), endM=relayMinuteOfDay(a.endTime);
+  const int nowM=nowFields.tm_hour*60+nowFields.tm_min;
+  const String today=dateKey(nowFields.tm_year+1900,nowFields.tm_mon+1,nowFields.tm_mday);
+  DateTime todayDt(nowFields.tm_year+1900,nowFields.tm_mon+1,nowFields.tm_mday,0,0,0);
+  DateTime prevDt(todayDt.unixtime()-86400);
+  const String previousDate=dateKey(prevDt.year(),prevDt.month(),prevDt.day());
+  const int todayDow=(nowFields.tm_wday+1)%7;
+  const int previousDow=((int)prevDt.dayOfTheWeek()+1)%7;
+  const bool overnight=endM<startM;
+  if(a.date.length())
+  {
+    if(today==a.date) return nowM>=startM && (overnight || nowM<endM);
+    if(overnight && previousDate==a.date && nowM<endM) return true;
+    return false;
+  }
+  if(!overnight) return ((a.daysMask&(1U<<todayDow))!=0) && nowM>=startM && nowM<endM;
+  const bool startedToday=((a.daysMask&(1U<<todayDow))!=0) && nowM>=startM;
+  const bool carriedFromYesterday=((a.daysMask&(1U<<previousDow))!=0) && nowM<endM;
+  return startedToday || carriedFromYesterday;
+}
+
+void writeRelayMask(uint8_t activeMask)
+{
+  const uint8_t output=(uint8_t)~activeMask;
+  if(relayOutputKnown && output==lastRelayOutput) return;
+  RelayWire.beginTransmission(RELAY_PCF_ADDRESS);
+  RelayWire.write(output);
+  const uint8_t err=RelayWire.endTransmission();
+  if(err==0){lastRelayOutput=output;relayOutputKnown=true;}
+  else Serial.printf("[RELAY] PCF8574 write failed: %u\n",err);
+}
+
+void relaySchedulerTask(void* parameter)
+{
+  for(;;)
+  {
+    struct tm nowFields;
+    bool evaluated=false;
+    uint8_t requested=0;
+    if(getClockFields(nowFields) && alarmMutex &&
+       xSemaphoreTake(alarmMutex,pdMS_TO_TICKS(100))==pdTRUE)
+    {
+      for(int i=0;i<alarmCount;++i)
+        if(relayScheduleActive(alarms[i],nowFields)) requested|=alarms[i].relayMask;
+      xSemaphoreGive(alarmMutex);
+      evaluated=true;
+    }
+    // در زمان قفل بودن جدول، خروجی قبلی حفظ می‌شود تا رله بی‌دلیل قطع نشود.
+    if(evaluated) writeRelayMask(requested);
+    vTaskDelay(pdMS_TO_TICKS(500));
+  }
+}
+
+void loadRelayNames()
+{
+  if(!SD.exists(RELAY_NAMES_PATH)) return;
+  File f=SD.open(RELAY_NAMES_PATH,FILE_READ); if(!f) return;
+  for(int i=0;i<8 && f.available();++i)
+  {
+    String line=f.readStringUntil('\\n'); line.trim();
+    if(line.length())
+    {
+      String n=decodeStorageField(line);
+      if(n.length() && n.length()<=32) relayNames[i]=n;
+    }
+  }
+  f.close();
+}
+
+bool saveRelayNames()
+{
+  const char* tmp="/relay_names.tmp";
+  const char* bak="/relay_names.bak";
+  if(SD.exists(tmp)) SD.remove(tmp);
+  File f=SD.open(tmp,FILE_WRITE); if(!f) return false;
+  for(int i=0;i<8;++i) f.println(encodeStorageField(relayNames[i]));
+  f.flush(); f.close();
+
+  const bool hadOld=SD.exists(RELAY_NAMES_PATH);
+  if(SD.exists(bak)) SD.remove(bak);
+  if(hadOld && !SD.rename(RELAY_NAMES_PATH,bak)){SD.remove(tmp);return false;}
+  if(!SD.rename(tmp,RELAY_NAMES_PATH))
+  {
+    if(hadOld) SD.rename(bak,RELAY_NAMES_PATH);
+    SD.remove(tmp);
+    return false;
+  }
+  if(hadOld && SD.exists(bak)) SD.remove(bak);
+  return true;
+}
+
+void handleApiRelayNames()
+{
+  String j="[";
+  for(int i=0;i<8;++i)
+  {
+    if(i) j+=",";
+    j+=String((char)34)+jsonEscape(relayNames[i])+String((char)34);
+  }
+  j+="]";
+  webServer.send(200,"application/json; charset=utf-8",j);
+}
+
+void handleRelayNamesPost()
+{
+  String proposed[8];
+  for(int i=0;i<8;++i) proposed[i]=relayNames[i];
+  for(int i=0;i<8;++i)
+  {
+    String key="relayName"+String(i);
+    if(!webServer.hasArg(key.c_str())) continue;
+    String n=webServer.arg(key.c_str()); n.trim();
+    if(!n.length() || n.length()>32)
+    {
+      webServer.send(400,"text/plain","Each relay name must contain 1 to 32 characters.");
+      return;
+    }
+    proposed[i]=n;
+  }
+  String oldNames[8];
+  for(int i=0;i<8;++i){oldNames[i]=relayNames[i];relayNames[i]=proposed[i];}
+  if(!saveRelayNames())
+  {
+    for(int i=0;i<8;++i) relayNames[i]=oldNames[i];
+    webServer.send(500,"text/plain","Could not save relay names.");
+    return;
+  }
+  webServer.send(200,"text/plain","OK");
+}
+
 
 void checkAlarms()
 {
   if(!clockValid||uploadActive||millis()-lastAlarmPollMs<250)return;
-  lastAlarmPollMs=millis(); struct tm t; if(!getClockFields(t))return;
-  String key=currentMinuteKey(t); if(key==lastSchedulerMinute)return; lastSchedulerMinute=key;
-  String today=dateKey(t.tm_year+1900,t.tm_mon+1,t.tm_mday),hhmm=key.substring(11,16); int dow=(t.tm_wday+1)%7;
+  lastAlarmPollMs=millis();
+  struct tm t;
+  if(!getClockFields(t))return;
+  if(alarmMutex && xSemaphoreTake(alarmMutex,pdMS_TO_TICKS(100))!=pdTRUE)return;
+  String key=currentMinuteKey(t);
+  if(key==lastSchedulerMinute){if(alarmMutex)xSemaphoreGive(alarmMutex);return;}
+  lastSchedulerMinute=key;
+  String today=dateKey(t.tm_year+1900,t.tm_mon+1,t.tm_mday);
+  String hhmm=key.substring(11,16);
+  int dow=(t.tm_wday+1)%7;
+  AlarmItem toPlay;
+  bool shouldPlay=false;
   for(int i=0;i<alarmCount;++i)
   {
-    AlarmItem& a=alarms[i]; if(!a.enabled||a.time!=hhmm||a.lastFired==key)continue;
-    bool match=a.date.length()?(a.date==today):((a.daysMask&(1U<<dow))!=0); if(!match)continue;
-    a.lastFired=key; if(a.date.length())a.enabled=false;
+    AlarmItem& item=alarms[i];
+    if(!item.enabled||item.time!=hhmm||item.lastFired==key)continue;
+    bool match=item.date.length()?(item.date==today):((item.daysMask&(1U<<dow))!=0);
+    if(!match)continue;
+    item.lastFired=key;
+    if(item.date.length() && !item.relayMask)item.enabled=false;
     if(!saveAlarmsToSD())Serial.println("[ALARM] Warning: could not save firing marker");
-    startAlarmPlayback(a); break;
+    if(item.file.length()){toPlay=item;shouldPlay=true;}
+    break;
   }
+  if(alarmMutex)xSemaphoreGive(alarmMutex);
+  if(shouldPlay)startAlarmPlayback(toPlay);
 }
 
 // ============================================================
@@ -861,7 +1003,7 @@ void buildPlaylist()
   {
     Serial.print("[PLAYLIST] OPEN FAILED: ");
     Serial.println(currentFolder);
-
+    cachedCurrentFolderListJson = "[]";
     return;
   }
 
@@ -871,7 +1013,7 @@ void buildPlaylist()
 
     Serial.print("[PLAYLIST] NOT DIRECTORY: ");
     Serial.println(currentFolder);
-
+    cachedCurrentFolderListJson = "[]";
     return;
   }
 
@@ -933,7 +1075,60 @@ void buildPlaylist()
   Serial.println("[PLAYLIST] ----------------------");
 
   if (playlistCount > 0)
+  {
     currentIndex = 0;
+    if (currentTrack.length())
+      for (int i = 0; i < playlistCount; ++i)
+        if (playlist[i] == currentTrack) { currentIndex = i; break; }
+  }
+
+  // فهرست پوشه جاری در زمان تغییرات ساخته می‌شود؛ باز کردن تب فایل‌ها
+  // دیگر باعث اسکن کامل SD و نگه‌داشتن قفل هنگام پخش نمی‌شود.
+  rebuildCurrentFolderListCache();
+}
+
+void rebuildCurrentFolderListCache()
+{
+  cachedCurrentFolderListJson = "[";
+  File dir = SD.open(currentFolder);
+  if (!dir || !dir.isDirectory())
+  {
+    if (dir) dir.close();
+    cachedCurrentFolderListJson = "[]";
+    return;
+  }
+
+  bool first = true;
+  File entry;
+  while ((entry = dir.openNextFile()))
+  {
+    String name = getFileName(entry.name());
+    bool isDir = entry.isDirectory();
+    if ((!isDir && !isMP3(name)) || name.endsWith(".tmp") ||
+        name.endsWith(".uploading") || name.endsWith(".previous") ||
+        name.indexOf("..") >= 0)
+    {
+      entry.close();
+      continue;
+    }
+
+    String fullPath = currentFolder == "/" ? "/" + name : currentFolder + "/" + name;
+    int index = -1;
+    if (!isDir)
+      for (int i = 0; i < playlistCount; ++i)
+        if (playlist[i] == fullPath) { index = i; break; }
+
+    if (!first) cachedCurrentFolderListJson += ",";
+    first = false;
+    cachedCurrentFolderListJson += "{\"n\":\"" + jsonEscape(name) +
+      "\",\"d\":" + String(isDir ? "true" : "false") +
+      ",\"s\":" + String((uint32_t)entry.size()) +
+      ",\"i\":" + String(index) +
+      ",\"p\":\"" + jsonEscape(fullPath) + "\"}";
+    entry.close();
+  }
+  dir.close();
+  cachedCurrentFolderListJson += "]";
 }
 
 // ============================================================
@@ -1162,17 +1357,18 @@ const char INDEX_HTML[] PROGMEM = R"esp32html(
   </section>
   <section id="alarms" class="pg">
     <article class="card"><h2>ساعت دستگاه</h2><div id="alban" class="banner">در حال بررسی ساعت…</div><form id="clockform" class="formrow"><div class="field full"><label for="clockdt">تاریخ و ساعت</label><input id="clockdt" name="dt" type="datetime-local" required></div><button class="primary" type="submit">تنظیم ساعت دستگاه</button></form><p class="note">برای حفظ ساعت پس از قطع برق، ماژول DS3231 باید نصب باشد.</p></article>
-    <article class="card"><h2>افزودن زنگ</h2><form id="alarmform" class="formrow"><div class="field"><label>نام زنگ</label><input name="alarmName" maxlength="48" value="زنگ جدید" required></div><div class="field"><label>ساعت</label><input name="alarmTime" type="time" required></div><div class="field"><label>موسیقی</label><select id="alarmFile" name="alarmFile" required><option value="">در حال بارگذاری فایل‌ها…</option></select></div><div class="field"><label>الگو</label><select name="schedule" id="schedule"><option value="daily">هر روز</option><option value="workdays">شنبه تا چهارشنبه</option><option value="weekend">پنجشنبه و جمعه</option><option value="custom">روزهای انتخابی</option><option value="once">یک‌بار در تاریخ مشخص</option></select></div><div class="field" id="datefield" hidden><label>تاریخ زنگ یک‌باره</label><input name="alarmDate" type="date"></div><div class="field"><label>تعداد پخش (۱ تا ۲۰)</label><input name="alarmRepeat" type="number" min="1" max="20" value="1" required></div><div class="field"><label>صدای زنگ (۰ تا ۳۰۰٪)</label><input name="alarmGain" type="number" min="0" max="3" step="0.05" value="0.5" required></div><div class="field"><label><input name="alarmEnabled" type="checkbox" checked> فعال باشد</label></div><div id="customdays" class="field full" hidden><label>روزهای هفته (شنبه تا جمعه)</label><div class="modes"><label><input type="checkbox" name="d0" checked> ش</label><label><input type="checkbox" name="d1" checked> ی</label><label><input type="checkbox" name="d2" checked> د</label><label><input type="checkbox" name="d3" checked> س</label><label><input type="checkbox" name="d4" checked> چ</label><label><input type="checkbox" name="d5"> پ</label><label><input type="checkbox" name="d6"> ج</label></div></div><button class="uploadbtn" type="submit">ذخیره زنگ</button></form></article>
+    <article class="card"><h2>افزودن زنگ</h2><form id="alarmform" class="formrow"><div class="field"><label>نام زنگ</label><input name="alarmName" maxlength="48" value="زنگ جدید" required></div><div class="field"><label>ساعت</label><input name="alarmTime" type="time" required></div><div class="field"><label>موسیقی (اختیاری برای برنامه رله‌ای)</label><select id="alarmFile" name="alarmFile"><option value="">در حال بارگذاری فایل‌ها…</option></select></div><div class="field"><label>ساعت پایان گروه رله</label><input name="relayEndTime" type="time"></div><div class="field full"><label>رله‌های این برنامه</label><div class="modes"><label><input type="checkbox" name="r0"> <span id="relayLabel0">رله ۱</span></label><label><input type="checkbox" name="r1"> <span id="relayLabel1">رله ۲</span></label><label><input type="checkbox" name="r2"> <span id="relayLabel2">رله ۳</span></label><label><input type="checkbox" name="r3"> <span id="relayLabel3">رله ۴</span></label><label><input type="checkbox" name="r4"> <span id="relayLabel4">رله ۵</span></label><label><input type="checkbox" name="r5"> <span id="relayLabel5">رله ۶</span></label><label><input type="checkbox" name="r6"> <span id="relayLabel6">رله ۷</span></label><label><input type="checkbox" name="r7"> <span id="relayLabel7">رله ۸</span></label></div></div><div class="field"><label>الگو</label><select name="schedule" id="schedule"><option value="daily">هر روز</option><option value="workdays">شنبه تا چهارشنبه</option><option value="weekend">پنجشنبه و جمعه</option><option value="custom">روزهای انتخابی</option><option value="once">یک‌بار در تاریخ مشخص</option></select></div><div class="field" id="datefield" hidden><label>تاریخ زنگ یک‌باره</label><input name="alarmDate" type="date"></div><div class="field"><label>تعداد پخش (۱ تا ۲۰)</label><input name="alarmRepeat" type="number" min="1" max="20" value="1" required></div><div class="field"><label>صدای زنگ (۰ تا ۳۰۰٪)</label><input name="alarmGain" type="number" min="0" max="3" step="0.05" value="0.5" required></div><div class="field"><label><input name="alarmEnabled" type="checkbox" checked> فعال باشد</label></div><div id="customdays" class="field full" hidden><label>روزهای هفته (شنبه تا جمعه)</label><div class="modes"><label><input type="checkbox" name="d0" checked> ش</label><label><input type="checkbox" name="d1" checked> ی</label><label><input type="checkbox" name="d2" checked> د</label><label><input type="checkbox" name="d3" checked> س</label><label><input type="checkbox" name="d4" checked> چ</label><label><input type="checkbox" name="d5"> پ</label><label><input type="checkbox" name="d6"> ج</label></div></div><button class="uploadbtn" type="submit">ذخیره زنگ</button></form></article>
     <article class="card"><h2>زنگ‌های ذخیره‌شده</h2><div id="allist" class="list"><div class="empty">در حال بارگذاری…</div></div></article>
   </section>
   <section id="files" class="pg">
     <article class="card"><div class="sectionhead"><h2>مدیریت کارت حافظه</h2><div><button id="new-folder">＋ پوشه جدید</button> <button id="refresh-files">↻ تازه‌سازی</button></div></div><div class="muted small">پوشه فعلی</div><div id="folder" dir="auto">/</div><div id="crumbs" class="crumbs"></div><div id="flist" class="list"><div class="empty">در حال خواندن کارت…</div></div></article>
-    <article class="card"><h2>بارگذاری فایل صوتی</h2><p class="note">فقط فایل MP3 پشتیبانی می‌شود. هنگام بارگذاری، پخش صدا موقتاً متوقف می‌شود. فایل ابتدا به‌صورت موقت نوشته می‌شود تا در صورت خطا، نسخه قبلی تا حد امکان حفظ شود.</p><form id="up"><div class="field"><label for="upf">انتخاب فایل MP3</label><input id="upf" type="file" accept=".mp3,audio/mpeg" required></div><button class="uploadbtn" type="submit">بارگذاری در پوشه فعلی</button><progress id="prog" class="progress" max="100" value="0" hidden></progress></form></article>
+    <article class="card"><h2>بارگذاری فایل صوتی</h2><p class="note">فقط فایل MP3 پشتیبانی می‌شود. پخش موسیقی هنگام بارگذاری ادامه پیدا می‌کند؛ برای حفظ پخش، فایل در حال پخش را با نام دیگری بارگذاری کنید. فایل ابتدا به‌صورت موقت نوشته می‌شود تا در صورت خطا، نسخه قبلی تا حد امکان حفظ شود.</p><form id="up"><div class="field"><label for="upf">انتخاب فایل MP3</label><input id="upf" type="file" accept=".mp3,audio/mpeg" required></div><button class="uploadbtn" type="submit">بارگذاری در پوشه فعلی</button><progress id="prog" class="progress" max="100" value="0" hidden></progress></form></article>
   </section>
   <section id="today" class="pg"><article class="card"><h2>برنامه امروز</h2><p id="tdate" class="muted"></p><div id="tlist"><div class="banner">برنامه امروز تا زمان اضافه شدن زمان‌بند واقعی و API ساعت در فریمور قابل محاسبه نیست.</div></div></article></section>
   <section id="settings" class="pg">
     <article class="card"><h2>اطلاعات دستگاه</h2><dl id="sinfo" class="sys"></dl></article>
-    <article class="card"><h2>کنترل جوی‌استیک</h2><p class="note">ورودی آنالوگ: X=GPIO34، Y=GPIO35، کلید=GPIO33. بالا/پایین: آهنگ قبلی/بعدی؛ چپ/راست: کاهش/افزایش نرم صدا؛ کلیک کوتاه: پخش/مکث؛ نگه‌داشتن کلید: باز/بستن منوی موسیقی روی TFT. در منوی TFT بالا/پایین آهنگ را انتخاب می‌کند و کلیک آن را پخش می‌کند.</p><div class="settingrow"><span>جوی‌استیک</span><strong>فعال در فریمور (پایه‌های قابل تنظیم)</strong></div><div class="settingrow"><span>حرکت چپ/راست</span><strong>بالا/پایین: قبلی/بعدی · چپ/راست: ولوم</strong></div><div class="settingrow"><span>کلید</span><strong>کلیک: پخش/مکث · نگه‌داشتن: منوی TFT</strong></div></article>
+     <article class="card"><h2>نام‌گذاری ۸ رله</h2><form id="relaynames" class="formrow"><div class="field"><label>نام رله ۱</label><input name="relayName0" maxlength="32" required></div><div class="field"><label>نام رله ۲</label><input name="relayName1" maxlength="32" required></div><div class="field"><label>نام رله ۳</label><input name="relayName2" maxlength="32" required></div><div class="field"><label>نام رله ۴</label><input name="relayName3" maxlength="32" required></div><div class="field"><label>نام رله ۵</label><input name="relayName4" maxlength="32" required></div><div class="field"><label>نام رله ۶</label><input name="relayName5" maxlength="32" required></div><div class="field"><label>نام رله ۷</label><input name="relayName6" maxlength="32" required></div><div class="field"><label>نام رله ۸</label><input name="relayName7" maxlength="32" required></div><button class="primary" type="submit">ذخیره نام رله‌ها</button></form><p class="note">PCF8574 با آدرس 0x20، باس مستقل GPIO16 و GPIO17، خروجی active-low.</p></article>
+    <article class="card"><h2>کنترل جوی‌استیک</h2><p class="note">ورودی آنالوگ: X=GPIO34، Y=GPIO35، کلید=GPIO4. بالا/پایین: آهنگ قبلی/بعدی؛ چپ/راست: کاهش/افزایش نرم صدا؛ کلیک کوتاه: پخش/مکث؛ نگه‌داشتن کلید: باز/بستن منوی موسیقی روی TFT. در منوی TFT بالا/پایین آهنگ را انتخاب می‌کند و کلیک آن را پخش می‌کند.</p><div class="settingrow"><span>جوی‌استیک</span><strong>فعال در فریمور (پایه‌های قابل تنظیم)</strong></div><div class="settingrow"><span>حرکت چپ/راست</span><strong>بالا/پایین: قبلی/بعدی · چپ/راست: ولوم</strong></div><div class="settingrow"><span>کلید</span><strong>کلیک: پخش/مکث · نگه‌داشتن: منوی TFT</strong></div></article>
     <article class="card"><h2>تنظیم سریع</h2><p class="muted small">این عمل صدا را روی ۲۵٪ تنظیم می‌کند و حالت پخش را به «یک‌بار» برمی‌گرداند.</p><button id="reset" class="primary">بازگردانی تنظیم پخش</button></article>
   </section>
   <div class="footnote">PADHANIS AUDIO · ESP32 LOCAL WEB INTERFACE</div>
@@ -1207,19 +1403,22 @@ async function loadFiles(go){const box=$('#flist');box.replaceChildren(h('div',{
 async function del(n,p){if(!confirm(`فایل «${n}» برای همیشه حذف شود؟`))return;try{const r=await req('/delete?path='+encodeURIComponent(p));if(!r.ok)throw Error('delete');await loadFiles(F);toast('درخواست حذف ارسال شد')}catch(e){toast('حذف ناموفق بود',true)}}
 $('#refresh-files').addEventListener('click',()=>loadFiles());
 $('#new-folder').addEventListener('click',async()=>{const name=prompt('نام پوشه جدید (فقط حروف، عدد، خط تیره یا زیرخط):');if(!name)return;try{const r=await req('/mkdir?name='+encodeURIComponent(name));if(!r.ok)throw Error();await loadFiles(F);toast('درخواست ساخت پوشه انجام شد')}catch(_){toast('ساخت پوشه ناموفق بود؛ نام یا کارت حافظه را بررسی کنید',true)}});
-$('#up').addEventListener('submit',e=>{e.preventDefault();const f=$('#upf').files[0];if(!f||busy)return;if(!/\.mp3$/i.test(f.name)){toast('فقط فایل MP3 پشتیبانی می‌شود',true);return}if(S&&(S.playing||S.paused)&&!confirm('پخش هنگام بارگذاری متوقف می‌شود. ادامه می‌دهید؟'))return;const fd=new FormData();fd.append('file',f);const x=new XMLHttpRequest(),pr=$('#prog');busy=true;pr.hidden=false;pr.value=0;x.open('POST','/upload');x.timeout=900000;x.upload.onprogress=ev=>{if(ev.lengthComputable)pr.value=ev.loaded/ev.total*100};const end=()=>{busy=false;pr.hidden=true};x.onload=async()=>{end();await loadFiles(F);const ok=CUR.some(i=>i.n===f.name);toast(ok?'بارگذاری انجام شد':'فایل روی کارت تأیید نشد؛ نام یا فضای کارت را بررسی کنید',!ok);$('#up').reset()};x.onerror=x.ontimeout=()=>{end();toast('بارگذاری ناموفق بود؛ ارتباط را بررسی کنید',true)};x.send(fd)});
-async function loadAlarms(){try{const r=await req('/api/alarms');alOK=r.ok;AL=r.ok?await r.json():[]}catch(e){alOK=false;AL=[]}const b=$('#alban');b.textContent=alOK?'زمان‌بند فعال است.':'خطا در دریافت زمان‌بند';const box=$('#allist');box.replaceChildren();if(!AL.length){box.append(h('div',{class:'empty'},'هنوز زنگی ثبت نشده است.'));return}for(const a of AL){const row=h('div',{class:'item'},h('span',{class:'nm'},`${a.time} — ${a.name}`,h('small',{},`${a.file||''} · ${a.schedule||''} · تکرار ${a.repeat||1}`)),h('button',{onclick:async()=>{await req('/alarm/toggle',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'id='+encodeURIComponent(a.id)});await loadAlarms()}},a.enabled?'خاموش':'روشن'),h('button',{class:'danger',onclick:async()=>{if(confirm('این زنگ حذف شود؟')){await req('/alarm/delete',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'id='+encodeURIComponent(a.id)});await loadAlarms()}}},'حذف'));box.append(row)}}
+function sendUploadChunk(blob,name,offset,total){return new Promise((resolve,reject)=>{const fd=new FormData();fd.append('file',blob,name);const x=new XMLHttpRequest();x.open('POST','/upload?offset='+offset+'&total='+total+'&chunk='+blob.size);x.timeout=120000;x.onload=()=>{if(x.status>=200&&x.status<300)resolve();else reject(Error('HTTP '+x.status))};x.onerror=()=>reject(Error('network'));x.ontimeout=()=>reject(Error('timeout'));x.send(fd)})}
+$('#up').addEventListener('submit',async e=>{e.preventDefault();const f=$('#upf').files[0];if(!f||busy)return;if(!/\.mp3$/i.test(f.name)){toast('فقط فایل MP3 پشتیبانی می‌شود',true);return}const pr=$('#prog'),chunkSize=16384;busy=true;pr.hidden=false;pr.value=0;let committed=false;try{for(let offset=0;offset<f.size;offset+=chunkSize){const blob=f.slice(offset,Math.min(f.size,offset+chunkSize));await sendUploadChunk(blob,f.name,offset,f.size);pr.value=Math.round((offset+blob.size)*100/f.size)}const finish=await fetch('/upload-finish?total='+f.size,{method:'POST',cache:'no-store'});if(!finish.ok)throw Error('finish '+finish.status);committed=true;await loadFiles(F);const ok=CUR.some(i=>i.n===f.name);toast(ok?'بارگذاری انجام شد':'فایل روی کارت تأیید نشد؛ نام یا فضای کارت را بررسی کنید',!ok);$('#up').reset()}catch(err){try{await fetch('/upload-cancel',{method:'POST',cache:'no-store'})}catch(_){}toast('بارگذاری کامل نشد؛ '+(err.message||'خطا'),true)}finally{busy=false;pr.hidden=true;if(!committed)pr.value=0}});
+async function loadRelayNames(){try{const r=await req('/api/relay-names');if(!r.ok)throw Error();const names=await r.json();$$('#relaynames input').forEach((el,i)=>el.value=names[i]||('رله '+(i+1)));names.forEach((name,i)=>{const label=$('#relayLabel'+i);if(label)label.textContent=name})}catch(e){}}
+async function loadAlarms(){try{const r=await req('/api/alarms');alOK=r.ok;AL=r.ok?await r.json():[]}catch(e){alOK=false;AL=[]}const b=$('#alban');b.textContent=alOK?'زمان‌بند فعال است.':'خطا در دریافت زمان‌بند';const box=$('#allist');box.replaceChildren();if(!AL.length){box.append(h('div',{class:'empty'},'هنوز زنگی ثبت نشده است.'));return}for(const a of AL){const row=h('div',{class:'item'},h('span',{class:'nm'},`${a.time} — ${a.name}`,h('small',{},`${a.file||'بدون فایل صوتی'} · ${a.schedule||''} · ${a.relayMask?'رله‌ها: '+Array.from({length:8},(_,i)=>(a.relayMask&(1<<i))?'رله '+(i+1):'').filter(Boolean).join('، ')+' تا '+(a.endTime||'—'):'بدون رله'} · تکرار ${a.repeat||1}`)),h('button',{onclick:async()=>{await req('/alarm/toggle',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'id='+encodeURIComponent(a.id)});await loadAlarms()}},a.enabled?'خاموش':'روشن'),h('button',{class:'danger',onclick:async()=>{if(confirm('این زنگ حذف شود؟')){await req('/alarm/delete',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'id='+encodeURIComponent(a.id)});await loadAlarms()}}},'حذف'));box.append(row)}}
 $('#schedule').addEventListener('change',()=>{$('#datefield').hidden=$('#schedule').value!=='once';$('#customdays').hidden=$('#schedule').value!=='custom'});
 if($('#clockdt')&&!$('#clockdt').value){const d=new Date();const z=n=>String(n).padStart(2,'0');$('#clockdt').value=d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate())+'T'+z(d.getHours())+':'+z(d.getMinutes())}
 $('#clockform').addEventListener('submit',async e=>{e.preventDefault();const body=new URLSearchParams(new FormData(e.target));try{const r=await req('/clock',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body});if(!r.ok)throw Error();toast('ساعت دستگاه تنظیم شد');await loadTime();await loadAlarms()}catch(_){toast('تنظیم ساعت ناموفق بود',true)}});
+$('#relaynames').addEventListener('submit',async e=>{e.preventDefault();const body=new URLSearchParams(new FormData(e.target));try{const r=await req('/relay/names',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body});if(!r.ok)throw Error();toast('نام رله‌ها ذخیره شد')}catch(_){toast('ذخیره نام رله‌ها ناموفق بود',true)}});
 $('#alarmform').addEventListener('submit',async e=>{e.preventDefault();const body=new URLSearchParams(new FormData(e.target));try{const r=await req('/alarm/add',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body});if(!r.ok)throw Error();toast('درخواست ذخیره زنگ ارسال شد');await loadAlarms();}catch(_){toast('ذخیره زنگ ناموفق بود',true)}});
-async function loadAlarmFiles(){try{const r=await req('/api/mp3');if(!r.ok)throw Error();const files=await r.json(),s=$('#alarmFile');s.replaceChildren();for(const f of files)s.append(h('option',{value:f},f));if(!files.length)s.append(h('option',{value:''},'فایل MP3 پیدا نشد'))}catch(_){$('#alarmFile').replaceChildren(h('option',{value:''},'فهرست فایل ناموفق'))}}
+async function loadAlarmFiles(){try{const r=await req('/api/mp3');if(!r.ok)throw Error();const files=await r.json(),s=$('#alarmFile');s.replaceChildren(h('option',{value:''},'بدون فایل صوتی'));for(const f of files)s.append(h('option',{value:f},f))}catch(_){$('#alarmFile').replaceChildren(h('option',{value:''},'فهرست فایل ناموفق'))}}
 async function renderToday(){await Promise.all([loadTime(),loadAlarms()]);$('#tdate').textContent=tmText();const b=$('#tlist');b.replaceChildren();if(!TM||!alOK){b.append(h('div',{class:'banner'},'برای نمایش برنامه امروز، فریمور باید ساعت واقعی و APIهای /api/time و /api/alarms را ارائه کند. در نسخه فعلی برنامه نمونه ساخته نمی‌شود.'));return}const hm=('0'+TM.h).slice(-2)+':'+('0'+TM.i).slice(-2),ds=`${TM.y}-${('0'+TM.m).slice(-2)}-${('0'+TM.d).slice(-2)}`;const t=AL.filter(a=>a.date?a.date===ds:(Number(a.days||0)&(1<<TM.dow))!==0).sort((a,b)=>a.time.localeCompare(b.time));if(!t.length)b.append(h('div',{class:'empty'},'امروز برنامه‌ای ثبت نشده است.'));t.forEach(a=>b.append(h('div',{class:'item'},h('span',{class:'nm'},`${a.time} — ${a.name}`,h('small',{},a.file||'')),h('span',{class:'pill '+(a.enabled?'ok':'')},a.enabled?(a.time>hm?'فعال':'گذشته'):'غیرفعال'))))}
 function renderSettings(){const dl=$('#sinfo');dl.replaceChildren();const row=(k,v)=>dl.append(h('dt',{},k),h('dd',{},v));row('آدرس محلی',location.host||'مستقیم');row('وضعیت اتصال',$('#conn').textContent);row('API وضعیت','/api/status');row('API فهرست فایل','/api/list');row('فهرست فعال',S?S.folder:'—');row('بلندی صدا',S?fa(S.volume)+'٪':'—');row('ساعت',tmText());row('کارت حافظه',S&&S.sdTotal!=null?`${fa(S.sdUsed)} / ${fa(S.sdTotal)} MB`:'نامشخص')}
 
 let seekTimer=null;$('#seekbar').addEventListener('change',async e=>{const p=+e.target.value;try{const r=await req('/seek?p='+p);if(!r.ok)throw Error();toast('درخواست جابه‌جایی ارسال شد')}catch(_){toast('جابه‌جایی ناموفق بود؛ فایل ممکن است VBR باشد',true)}});['eqbass','eqmid','eqtreble'].forEach(id=>$('#'+id).addEventListener('input',()=>{$('#eqbv').textContent=(+$('#eqbass').value>0?'+':'')+$('#eqbass').value+' dB';$('#eqmv').textContent=(+$('#eqmid').value>0?'+':'')+$('#eqmid').value+' dB';$('#eqtv').textContent=(+$('#eqtreble').value>0?'+':'')+$('#eqtreble').value+' dB'}));$('#eqapply').addEventListener('click',async()=>{try{const r=await req('/eq?bass='+$('#eqbass').value+'&mid='+$('#eqmid').value+'&treble='+$('#eqtreble').value);if(!r.ok)throw Error();toast('تنظیم اکولایزر در صف اعمال قرار گرفت')}catch(_){toast('اعمال اکولایزر ناموفق بود',true)}});
 $('#reset').addEventListener('click',async()=>{if(!confirm('بلندی صدا روی ۲۵٪ و حالت پخش روی «یک‌بار» تنظیم شود؟'))return;await act('/volume?v=25');await act('/mode?m=once')});
-function route(){page=(location.hash||'#home').slice(1);if(!$('#'+page))page='home';$$('.pg').forEach(s=>s.classList.toggle('on',s.id===page));$$('#tabs a').forEach(a=>{const on=a.getAttribute('href')==='#'+page;a.classList.toggle('on',on);if(on)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});const names={home:'داشبورد',player:'پخش موسیقی',alarms:'زنگ‌ها و برنامه‌ها',files:'مدیریت کارت حافظه',today:'برنامه امروز',settings:'تنظیمات'};$('#pagetitle').textContent=names[page]||names.home;if(page==='alarms'){loadAlarms();loadAlarmFiles();loadTime()}else if(page==='player'){loadFiles()}else if(page==='files')loadFiles();else if(page==='today')renderToday();else if(page==='settings')renderSettings()}
+function route(){page=(location.hash||'#home').slice(1);if(!$('#'+page))page='home';$$('.pg').forEach(s=>s.classList.toggle('on',s.id===page));$$('#tabs a').forEach(a=>{const on=a.getAttribute('href')==='#'+page;a.classList.toggle('on',on);if(on)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});const names={home:'داشبورد',player:'پخش موسیقی',alarms:'زنگ‌ها و برنامه‌ها',files:'مدیریت کارت حافظه',today:'برنامه امروز',settings:'تنظیمات'};$('#pagetitle').textContent=names[page]||names.home;if(page==='alarms'){loadAlarms();loadAlarmFiles();loadTime();loadRelayNames()}else if(page==='player'){loadFiles()}else if(page==='files')loadFiles();else if(page==='today')renderToday();else if(page==='settings'){renderSettings();loadRelayNames()}}
 addEventListener('hashchange',route);document.addEventListener('visibilitychange',()=>{if(!document.hidden)status()});setInterval(()=>{if(!busy&&!document.hidden)status()},4000);setInterval(()=>{if(!busy&&!document.hidden&&tmOK!==false)loadTime()},30000);(async()=>{await status();await loadTime();route()})();
 </script>
 </body>
@@ -1271,49 +1470,8 @@ void handleMusicRoot()
 
 void handlePlay()
 {
-  Serial.println("[WEB] PLAY");
-
-  if (uploadActive)
-  {
-    Serial.println("[WEB] PLAY BLOCKED - UPLOAD");
-
-    redirectHome();
-
-    return;
-  }
-
-  if (paused)
-  {
-    // Re-enable I2S before allowing the MP3 decoder to continue.
-    // I2S is stopped while paused to prevent the driver repeating
-    // the last DMA buffer as a sustained tone.
-    if (audioOutput == nullptr || !audioOutput->begin())
-    {
-      Serial.println("[PLAYER] RESUME FAILED - I2S OUTPUT");
-      webNotice = "Resume failed. Press Stop, then Play to restart the track.";
-      redirectHome();
-      return;
-    }
-
-    paused = false;
-    playing = true;
-
-    Serial.println("[PLAYER] RESUME");
-
-    redirectHome();
-
-    return;
-  }
-
-  if (!playing)
-  {
-    playCurrent();
-  }
-  else
-  {
-    Serial.println("[PLAYER] ALREADY PLAYING");
-  }
-
+  AudioCommand c={}; c.type=AC_PLAY;
+  if(!queueAudioCommand(c)) webNotice="فرمان پخش در صف قرار نگرفت؛ دوباره تلاش کنید.";
   redirectHome();
 }
 
@@ -1323,24 +1481,8 @@ void handlePlay()
 
 void handlePause()
 {
-  Serial.println("[WEB] PAUSE");
-
-  if (playing && mp3 != nullptr)
-  {
-    // Stop I2S DMA while retaining the MP3 decoder and file position.
-    // Otherwise some I2S drivers repeat the last DMA buffer and create
-    // a continuous tone instead of silence.
-    if (audioOutput != nullptr)
-    {
-      audioOutput->stop();
-    }
-
-    paused = true;
-    playing = false;
-
-    Serial.println("[PLAYER] PAUSED - I2S STOPPED");
-  }
-
+  AudioCommand c={}; c.type=AC_PAUSE;
+  if(!queueAudioCommand(c)) webNotice="فرمان مکث در صف قرار نگرفت.";
   redirectHome();
 }
 
@@ -1350,12 +1492,8 @@ void handlePause()
 
 void handleStop()
 {
-  Serial.println("[WEB] STOP");
-
-  stopAudio();
-
-  Serial.println("[PLAYER] STOPPED");
-
+  AudioCommand c={}; c.type=AC_STOP;
+  if(!queueAudioCommand(c)) webNotice="فرمان توقف در صف قرار نگرفت.";
   redirectHome();
 }
 
@@ -1365,8 +1503,8 @@ void handleStop()
 
 void handleNext()
 {
-  nextTrack();
-
+  AudioCommand c={}; c.type=AC_NEXT;
+  if(!queueAudioCommand(c)) webNotice="فرمان آهنگ بعدی در صف قرار نگرفت.";
   redirectHome();
 }
 
@@ -1376,8 +1514,8 @@ void handleNext()
 
 void handlePrevious()
 {
-  previousTrack();
-
+  AudioCommand c={}; c.type=AC_PREVIOUS;
+  if(!queueAudioCommand(c)) webNotice="فرمان آهنگ قبلی در صف قرار نگرفت.";
   redirectHome();
 }
 
@@ -1387,32 +1525,11 @@ void handlePrevious()
 
 void handlePlayFile()
 {
-  Serial.println("[WEB] PLAY FILE");
-
-  if (!webServer.hasArg("i"))
-  {
-    redirectHome();
-    return;
-  }
-
-  int index = webServer.arg("i").toInt();
-
-  Serial.print("[WEB] INDEX = ");
-  Serial.println(index);
-
-  if (index < 0 || index >= playlistCount)
-  {
-    Serial.println("[WEB] INVALID INDEX");
-
-    redirectHome();
-    return;
-  }
-
-  if (alarmPlaybackActive) stopAudio();
-  currentIndex = index;
-
-  playCurrent();
-
+  if(!webServer.hasArg("i")){redirectHome();return;}
+  int index=webServer.arg("i").toInt();
+  if(index<0||index>=playlistCount){redirectHome();return;}
+  AudioCommand c={}; c.type=AC_PLAY_INDEX; c.value=index;
+  if(!queueAudioCommand(c)) webNotice="فرمان پخش فایل در صف قرار نگرفت.";
   redirectHome();
 }
 
@@ -1459,11 +1576,14 @@ void handleFolder()
 
   dir.close();
 
-  stopAudio();
-
+  // تغییر پوشه فقط فهرست انتخاب آهنگ‌های بعدی را عوض می‌کند؛
+  // آهنگ فعلی تا پایان طبیعی خودش ادامه پیدا می‌کند.
+  String playingPath = currentTrack;
   currentFolder = path;
-
   buildPlaylist();
+  if (playingPath.length())
+    for (int i = 0; i < playlistCount; ++i)
+      if (playlist[i] == playingPath) { currentIndex = i; break; }
 
   Serial.print("[WEB] FOLDER OPENED: ");
   Serial.println(currentFolder);
@@ -1652,7 +1772,7 @@ void handleDelete()
 
   if (path == currentTrack)
   {
-    stopAudio();
+    if(!stopAudioForStorageOperation()){webServer.send(503,"text/plain","Audio task did not stop in time");return;}
   }
 
   bool ok = SD.remove(path);
@@ -1669,6 +1789,7 @@ void handleDelete()
   }
 
   buildPlaylist();
+  rebuildMp3PathsCache();
 
   redirectHome();
 }
@@ -1677,147 +1798,331 @@ void handleDelete()
 // UPLOAD
 // ============================================================
 
-// uploadFile is declared once in the SD globals section above.
+// مرورگر فایل را به درخواست‌های کوچک مستقل تقسیم می‌کند. هر درخواست پس از
+// نوشتن یک قطعه تمام می‌شود تا WebServer بتواند بین قطعه‌ها فرمان پخش را بگیرد.
+// نوشتن SD در قطعه‌های 512 بایتی انجام می‌شود و بین هر قطعه قفل آزاد می‌شود.
+
 String uploadFinalPath;
 String uploadTempPath;
 String uploadBackupPath;
-bool uploadWriteFailed = false;
+volatile bool uploadWriteFailed = false;
 uint64_t uploadBytesWritten = 0;
+uint32_t uploadTotalBytes = 0;
+uint32_t uploadRequestOffset = 0;
+uint32_t uploadRequestExpectedBytes = 0;
+uint32_t uploadRequestBytesWritten = 0;
+String uploadSessionFilename;
 
-// Uploads are written to a temporary file first. The old file is retained
-// until the new upload has been fully written and the rename succeeds.
+bool takeUploadSdLock()
+{
+  return !sdMutex || xSemaphoreTake(sdMutex, portMAX_DELAY) == pdTRUE;
+}
+void giveUploadSdLock()
+{
+  if (sdMutex) xSemaphoreGive(sdMutex);
+}
 
-// ------------------------------------------------------------
-
-void handleUpload()
+void handleUploadChunk()
 {
   HTTPUpload& upload = webServer.upload();
 
   if (upload.status == UPLOAD_FILE_START)
   {
-    Serial.println("\n[UPLOAD] START");
-    uploadActive = true;
-    uploadWriteFailed = false;
-    uploadBytesWritten = 0;
-
-    // SD writes and audio reads share the SPI bus; suspend playback during upload.
-    stopAudio();
+    uploadRequestOffset = (uint32_t)strtoul(webServer.arg("offset").c_str(), nullptr, 10);
+    uint32_t requestTotalBytes = (uint32_t)strtoul(webServer.arg("total").c_str(), nullptr, 10);
+    uploadRequestExpectedBytes = (uint32_t)strtoul(webServer.arg("chunk").c_str(), nullptr, 10);
+    uploadRequestBytesWritten = 0;
 
     String filename = getFileName(upload.filename);
     filename.trim();
-    if (!isMP3(filename) || filename.length() < 5 || filename.indexOf("..") >= 0 ||
-        filename.indexOf('/') >= 0 || filename.indexOf('\\') >= 0)
+    if (!isMP3(filename) || filename.length() < 5 ||
+        filename.indexOf("..") >= 0 || filename.indexOf('/') >= 0 ||
+        filename.indexOf('\\') >= 0 || uploadTotalBytes == 0 ||
+        requestTotalBytes == 0 || uploadRequestExpectedBytes == 0 ||
+        uploadRequestOffset > requestTotalBytes ||
+        uploadRequestExpectedBytes > requestTotalBytes - uploadRequestOffset)
     {
-      Serial.println("[UPLOAD] REJECTED: invalid MP3 filename");
       uploadWriteFailed = true;
-      uploadActive = false;
-      webNotice = "بارگذاری رد شد؛ نام فایل یا پسوند MP3 معتبر نیست.";
+      if (uploadRequestOffset == 0) uploadActive = false;
+      webNotice = "بارگذاری رد شد؛ نام فایل یا اطلاعات قطعه معتبر نیست.";
       return;
     }
 
-    uploadFinalPath = currentFolder == "/" ? "/" + filename : currentFolder + "/" + filename;
-    uploadTempPath = uploadFinalPath + ".uploading";
-    uploadBackupPath = uploadFinalPath + ".previous";
-
-    if (!safePath(uploadFinalPath) || !safePath(uploadTempPath) || !safePath(uploadBackupPath))
+    if (uploadRequestOffset == 0)
     {
-      uploadWriteFailed = true;
-      uploadActive = false;
-      webNotice = "مسیر فایل معتبر نیست.";
-      return;
-    }
+      uploadActive = true;
+      uploadWriteFailed = false;
+      uploadBytesWritten = 0;
+      uploadTotalBytes = requestTotalBytes;
+      uploadSessionFilename = filename;
+      uploadFinalPath = currentFolder == "/" ? "/" + filename : currentFolder + "/" + filename;
+      uploadTempPath = uploadFinalPath + ".uploading";
+      uploadBackupPath = uploadFinalPath + ".previous";
 
-    if (SD.exists(uploadTempPath)) SD.remove(uploadTempPath);
-    uploadFile = SD.open(uploadTempPath, FILE_WRITE);
-    if (!uploadFile)
-    {
-      Serial.println("[UPLOAD] OPEN FAILED");
-      uploadWriteFailed = true;
-      uploadActive = false;
-      webNotice = "ایجاد فایل موقت روی کارت حافظه ناموفق بود.";
-      return;
+      if ((playing || paused) && uploadFinalPath == currentTrack)
+      {
+        uploadWriteFailed = true;
+        uploadActive = false;
+        webNotice = "برای حفظ پخش، فایل در حال پخش را با نام دیگری بارگذاری کنید.";
+        return;
+      }
+      if (!safePath(uploadFinalPath) || !safePath(uploadTempPath) ||
+          !safePath(uploadBackupPath))
+      {
+        uploadWriteFailed = true;
+        uploadActive = false;
+        webNotice = "مسیر فایل معتبر نیست.";
+        return;
+      }
+
+      if (!takeUploadSdLock()) { uploadWriteFailed = true; uploadActive = false; return; }
+      if (SD.exists(uploadTempPath)) SD.remove(uploadTempPath);
+      uploadFile = SD.open(uploadTempPath, FILE_WRITE);
+      giveUploadSdLock();
+      if (!uploadFile)
+      {
+        uploadWriteFailed = true;
+        uploadActive = false;
+        webNotice = "ایجاد فایل موقت روی کارت حافظه ناموفق بود.";
+        return;
+      }
+      Serial.printf("[UPLOAD] SESSION START: %s (%lu bytes)\n",
+                    uploadFinalPath.c_str(), (unsigned long)uploadTotalBytes);
     }
-    Serial.printf("[UPLOAD] TEMP: %s\n", uploadTempPath.c_str());
+    else
+    {
+      if (!uploadActive || uploadWriteFailed ||
+          filename != uploadSessionFilename ||
+          uploadRequestOffset != uploadBytesWritten ||
+          requestTotalBytes != uploadTotalBytes || uploadTotalBytes == 0)
+      {
+        uploadWriteFailed = true;
+        webNotice = "ترتیب قطعه‌های بارگذاری معتبر نیست.";
+        return;
+      }
+
+      if (!takeUploadSdLock()) { uploadWriteFailed = true; return; }
+      uploadFile = SD.open(uploadTempPath, FILE_APPEND);
+      giveUploadSdLock();
+      if (!uploadFile)
+      {
+        uploadWriteFailed = true;
+        webNotice = "باز کردن فایل موقت برای ادامه بارگذاری ناموفق بود.";
+      }
+    }
   }
   else if (upload.status == UPLOAD_FILE_WRITE)
   {
-    if (!uploadWriteFailed && uploadFile)
+    if (uploadWriteFailed || !uploadActive || !uploadFile)
     {
-      size_t written = uploadFile.write(upload.buf, upload.currentSize);
-      uploadBytesWritten += written;
-      if (written != upload.currentSize)
+      uploadWriteFailed = true;
+      return;
+    }
+
+    size_t offset = 0;
+    while (offset < upload.currentSize)
+    {
+      size_t piece = min((size_t)512, (size_t)upload.currentSize - offset);
+      if (!takeUploadSdLock())
+      {
+        uploadWriteFailed = true;
+        break;
+      }
+      size_t written = uploadFile.write(upload.buf + offset, piece);
+      giveUploadSdLock();
+
+      if (written != piece)
       {
         uploadWriteFailed = true;
         Serial.printf("[UPLOAD] WRITE ERROR: expected=%u actual=%u\n",
-                      (unsigned)upload.currentSize, (unsigned)written);
+                      (unsigned)piece, (unsigned)written);
+        break;
       }
+      offset += written;
+      uploadRequestBytesWritten += written;
+      uploadBytesWritten += written;
+      taskYIELD();
     }
-    else uploadWriteFailed = true;
   }
   else if (upload.status == UPLOAD_FILE_END)
   {
     if (uploadFile)
     {
-      uploadFile.flush();
-      uploadFile.close();
+      if (takeUploadSdLock())
+      {
+        uploadFile.flush();
+        uploadFile.close();
+        giveUploadSdLock();
+      }
+      else uploadWriteFailed = true;
     }
 
-    bool ok = !uploadWriteFailed && uploadBytesWritten > 0 && SD.exists(uploadTempPath);
-    File verify = ok ? SD.open(uploadTempPath, FILE_READ) : File();
-    if (ok)
+    if (uploadRequestBytesWritten != uploadRequestExpectedBytes)
     {
-      if (!verify || verify.isDirectory() || verify.size() != uploadBytesWritten) ok = false;
-      if (verify) verify.close();
+      uploadWriteFailed = true;
+      Serial.printf("[UPLOAD] CHUNK SIZE MISMATCH: expected=%lu actual=%lu\n",
+                    (unsigned long)uploadRequestExpectedBytes,
+                    (unsigned long)uploadRequestBytesWritten);
     }
-
-    // Preserve the previous destination until the temporary file is ready.
-    bool hadOriginal = SD.exists(uploadFinalPath);
-    if (ok && SD.exists(uploadBackupPath)) SD.remove(uploadBackupPath);
-    if (ok && hadOriginal && !SD.rename(uploadFinalPath, uploadBackupPath)) ok = false;
-    if (ok && !SD.rename(uploadTempPath, uploadFinalPath))
-    {
-      ok = false;
-      if (hadOriginal && SD.exists(uploadBackupPath)) SD.rename(uploadBackupPath, uploadFinalPath);
-    }
-
-    if (ok)
-    {
-      if (SD.exists(uploadBackupPath)) SD.remove(uploadBackupPath);
-      Serial.printf("[UPLOAD] READY: %s (%llu bytes)\n", uploadFinalPath.c_str(), (unsigned long long)uploadBytesWritten);
-      webNotice = "بارگذاری فایل با موفقیت انجام شد.";
-    }
-    else
-    {
-      Serial.println("[UPLOAD] FAILED: incomplete write or rename failure");
-      if (SD.exists(uploadTempPath)) SD.remove(uploadTempPath);
-      if (hadOriginal && !SD.exists(uploadFinalPath) && SD.exists(uploadBackupPath)) SD.rename(uploadBackupPath, uploadFinalPath);
-      webNotice = "بارگذاری کامل نشد؛ فایل قبلی در صورت وجود حفظ شد.";
-    }
-
-    uploadActive = false;
-    buildPlaylist();
   }
   else if (upload.status == UPLOAD_FILE_ABORTED)
   {
-    Serial.println("[UPLOAD] ABORTED");
-    if (uploadFile) uploadFile.close();
-    if (SD.exists(uploadTempPath)) SD.remove(uploadTempPath);
-    // Roll back a backup if a previous commit was interrupted.
-    if (SD.exists(uploadBackupPath) && !SD.exists(uploadFinalPath)) SD.rename(uploadBackupPath, uploadFinalPath);
-    uploadActive = false;
+    if (uploadFile && takeUploadSdLock())
+    {
+      uploadFile.close();
+      giveUploadSdLock();
+    }
     uploadWriteFailed = true;
-    webNotice = "بارگذاری لغو شد؛ فایل موقت پاک‌سازی شد.";
+    Serial.println("[UPLOAD] CHUNK ABORTED");
   }
 }
+
+void handleUploadChunkDone()
+{
+  if (uploadWriteFailed || !uploadActive)
+  {
+    webServer.send(400, "application/json", "{\"ok\":false}");
+    return;
+  }
+  String response = "{\"ok\":true,\"received\":" + String((unsigned long)uploadBytesWritten) + "}";
+  webServer.send(200, "application/json", response);
+}
+
+void handleUploadFinish()
+{
+  uint32_t requestedTotal = (uint32_t)strtoul(webServer.arg("total").c_str(), nullptr, 10);
+  if (!uploadActive || uploadWriteFailed || !requestedTotal ||
+      requestedTotal != uploadTotalBytes || uploadBytesWritten != uploadTotalBytes)
+  {
+    webServer.send(400, "application/json", "{\"ok\":false,\"reason\":\"incomplete\"}");
+    return;
+  }
+
+  if (!takeUploadSdLock())
+  {
+    webServer.send(503, "application/json", "{\"ok\":false}");
+    return;
+  }
+
+  bool ok = false;
+  File verify = SD.open(uploadTempPath, FILE_READ);
+  if (verify && !verify.isDirectory() && verify.size() == uploadTotalBytes)
+  {
+    verify.close();
+    bool hadOriginal = SD.exists(uploadFinalPath);
+    if (SD.exists(uploadBackupPath)) SD.remove(uploadBackupPath);
+    if (!hadOriginal || SD.rename(uploadFinalPath, uploadBackupPath))
+    {
+      if (SD.rename(uploadTempPath, uploadFinalPath))
+      {
+        ok = true;
+        if (SD.exists(uploadBackupPath)) SD.remove(uploadBackupPath);
+      }
+      else if (hadOriginal && SD.exists(uploadBackupPath))
+      {
+        SD.rename(uploadBackupPath, uploadFinalPath);
+      }
+    }
+  }
+  else if (verify) verify.close();
+
+  if (!ok)
+  {
+    if (SD.exists(uploadTempPath)) SD.remove(uploadTempPath);
+    if (SD.exists(uploadBackupPath) && !SD.exists(uploadFinalPath))
+      SD.rename(uploadBackupPath, uploadFinalPath);
+  }
+
+  uploadActive = false;
+  uploadWriteFailed = !ok;
+  if (ok)
+  {
+    Serial.printf("[UPLOAD] READY: %s (%lu bytes)\n",
+                  uploadFinalPath.c_str(), (unsigned long)uploadBytesWritten);
+    webNotice = "بارگذاری فایل با موفقیت انجام شد.";
+
+    // فقط حافظه‌های موقت به‌روزرسانی می‌شوند؛ اسکن بازگشتی کل کارت SD
+    // در پایان آپلود حذف شده تا همان لحظه باعث مکث پخش نشود.
+    String itemJson = "\"" + jsonEscape(uploadFinalPath) + "\"";
+    if (cachedMp3PathsJson.indexOf(itemJson) < 0)
+    {
+      if (cachedMp3PathsJson == "[]") cachedMp3PathsJson = "[" + itemJson + "]";
+      else
+      {
+        if (cachedMp3PathsJson.endsWith("]")) cachedMp3PathsJson.remove(cachedMp3PathsJson.length() - 1);
+        cachedMp3PathsJson += "," + itemJson + "]";
+      }
+    }
+
+    int slash = uploadFinalPath.lastIndexOf('/');
+    String uploadedParent = slash <= 0 ? "/" : uploadFinalPath.substring(0, slash);
+    if (uploadedParent == currentFolder)
+    {
+      bool existsInPlaylist = false;
+      for (int i = 0; i < playlistCount; ++i)
+        if (playlist[i] == uploadFinalPath) { existsInPlaylist = true; break; }
+
+      if (!existsInPlaylist && playlistCount < MAX_PLAYLIST)
+      {
+        playlist[playlistCount++] = uploadFinalPath;
+        sortPlaylist();
+      }
+
+      if (currentTrack.length())
+        for (int i = 0; i < playlistCount; ++i)
+          if (playlist[i] == currentTrack) { currentIndex = i; break; }
+
+      int uploadedIndex = -1;
+      for (int i = 0; i < playlistCount; ++i)
+        if (playlist[i] == uploadFinalPath) { uploadedIndex = i; break; }
+
+      String uploadedPathToken = "\"p\":\"" + jsonEscape(uploadFinalPath) + "\"";
+      if (cachedCurrentFolderListJson.indexOf(uploadedPathToken) < 0)
+      {
+        if (cachedCurrentFolderListJson.length() > 2)
+          cachedCurrentFolderListJson.remove(cachedCurrentFolderListJson.length() - 1);
+        else
+          cachedCurrentFolderListJson = "[";
+
+        if (cachedCurrentFolderListJson.length() > 1)
+          cachedCurrentFolderListJson += ",";
+        cachedCurrentFolderListJson += "{\"n\":\"" + jsonEscape(getFileName(uploadFinalPath)) +
+          "\",\"d\":false,\"s\":" + String(uploadTotalBytes) +
+          ",\"i\":" + String(uploadedIndex) +
+          ",\"p\":\"" + jsonEscape(uploadFinalPath) + "\"}]";
+      }
+    }
+  }
+  giveUploadSdLock();
+
+  if (ok) webServer.send(200, "application/json", "{\"ok\":true}");
+  else webServer.send(500, "application/json", "{\"ok\":false,\"reason\":\"sd_commit\"}");
+}
+
+void handleUploadCancel()
+{
+  if (takeUploadSdLock())
+  {
+    if (uploadFile) uploadFile.close();
+    if (uploadTempPath.length() && SD.exists(uploadTempPath)) SD.remove(uploadTempPath);
+    if (uploadBackupPath.length() && SD.exists(uploadBackupPath) &&
+        !SD.exists(uploadFinalPath))
+      SD.rename(uploadBackupPath, uploadFinalPath);
+    giveUploadSdLock();
+  }
+  uploadActive = false;
+  uploadWriteFailed = true;
+  webNotice = "بارگذاری لغو شد؛ فایل موقت پاک‌سازی شد.";
+  webServer.send(200, "application/json", "{\"ok\":true}");
+}
+
+
 
 // ============================================================
 // UPLOAD RESPONSE
 // ============================================================
 
-void handleUploadDone()
-{
-  redirectHome();
-}
+
 
 void handleClockPost()
 {
@@ -1844,7 +2149,11 @@ void handleAlarmAdd()
   a.id=nextAlarmId;
   a.name=webServer.arg("alarmName"); a.name.trim(); if(a.name.length()>48)a.name=a.name.substring(0,48);
   a.time=webServer.arg("alarmTime");
-  a.file=normalizePath(webServer.arg("alarmFile"));
+  String requestedFile=webServer.arg("alarmFile"); requestedFile.trim();
+  a.file=requestedFile.length()?normalizePath(requestedFile):String("");
+  a.endTime=webServer.arg("relayEndTime"); a.endTime.trim();
+  a.relayMask=0;
+  for(int ri=0;ri<8;++ri){String rk="r"+String(ri);if(webServer.hasArg(rk.c_str()))a.relayMask|=(1U<<ri);}
   String schedule=webServer.arg("schedule"); schedule.toLowerCase();
   a.date=webServer.arg("alarmDate"); a.date.trim();
   a.daysMask=0;
@@ -1859,11 +2168,18 @@ void handleAlarmAdd()
   a.enabled=webServer.hasArg("alarmEnabled");
   a.lastFired="";
 
-  if(!validAlarmRecord(a)||!SD.exists(a.file)) { Serial.println("[ALARM] Invalid fields or MP3 path");webNotice="Alarm was not saved. Check the name, time, selected MP3, day/date, repeats and gain.";redirectHome();return; }
-  File f=SD.open(a.file,FILE_READ); bool isFile=f&&!f.isDirectory();if(f)f.close();if(!isFile){Serial.println("[ALARM] Selected path is not a file");webNotice="The selected path is not an MP3 file.";redirectHome();return;}
-  for(int i=0;i<alarmCount;++i)if(alarms[i].enabled&&a.enabled&&schedulesOverlap(a,alarms[i])){Serial.println("[ALARM] Conflict: another enabled alarm has the same time");webNotice="An enabled alarm already uses this time on an overlapping day/date. Change its time or days.";redirectHome();return;}
+  if(!validAlarmRecord(a)) { webNotice="برنامه ذخیره نشد؛ ساعت‌ها، فایل صوتی و بازه رله را بررسی کنید.";redirectHome();return; }
+  if(a.file.length())
+  {
+    if(!SD.exists(a.file)){webNotice="فایل صوتی انتخاب‌شده وجود ندارد.";redirectHome();return;}
+    File f=SD.open(a.file,FILE_READ); bool isFile=f&&!f.isDirectory();if(f)f.close();
+    if(!isFile){webNotice="مسیر انتخاب‌شده فایل MP3 نیست.";redirectHome();return;}
+  }
+  for(int i=0;i<alarmCount;++i)if(a.file.length()&&alarms[i].file.length()&&alarms[i].enabled&&a.enabled&&schedulesOverlap(a,alarms[i])){Serial.println("[ALARM] Conflict: another enabled alarm has the same time");webNotice="An enabled alarm already uses this time on an overlapping day/date. Change its time or days.";redirectHome();return;}
+  if(alarmMutex)xSemaphoreTake(alarmMutex,portMAX_DELAY);
   alarms[alarmCount++]=a;
-  if(!saveAlarmsToSD()){--alarmCount;Serial.println("[ALARM] Could not save to SD card");webNotice="Could not save the alarm to the SD card. Check the card.";redirectHome();return;}
+  if(!saveAlarmsToSD()){--alarmCount;if(alarmMutex)xSemaphoreGive(alarmMutex);Serial.println("[ALARM] Could not save to SD card");webNotice="Could not save the alarm to the SD card. Check the card.";redirectHome();return;}
+  if(alarmMutex)xSemaphoreGive(alarmMutex);
   ++nextAlarmId;if(!nextAlarmId)nextAlarmId=1;
   Serial.printf("[ALARM] Added id=%lu at %s\n",(unsigned long)a.id,a.time.c_str());
   webNotice="Alarm saved successfully.";
@@ -1874,10 +2190,12 @@ void handleAlarmDelete()
 {
   uint32_t id=(uint32_t)webServer.arg("id").toInt();int ix=findAlarmIndex(id);
   if(ix<0){redirectHome();return;}
-  if(alarmPlaybackActive&&activeAlarmId==id)stopAudio();
+  if(alarmPlaybackActive&&activeAlarmId==id){AudioCommand c={};c.type=AC_STOP;queueAudioCommand(c);}
+  if(alarmMutex)xSemaphoreTake(alarmMutex,portMAX_DELAY);
   AlarmItem removed=alarms[ix];
   for(int i=ix;i<alarmCount-1;++i)alarms[i]=alarms[i+1];--alarmCount;
   if(!saveAlarmsToSD()){for(int i=alarmCount;i>ix;--i)alarms[i]=alarms[i-1];alarms[ix]=removed;++alarmCount;Serial.println("[ALARM] Delete save failed");webNotice="Could not save the deletion to SD card.";}else webNotice="Alarm deleted.";
+  if(alarmMutex)xSemaphoreGive(alarmMutex);
   redirectHome();
 }
 
@@ -1885,9 +2203,11 @@ void handleAlarmToggle()
 {
   uint32_t id=(uint32_t)webServer.arg("id").toInt();int ix=findAlarmIndex(id);
   if(ix<0){redirectHome();return;}
+  if(alarmMutex)xSemaphoreTake(alarmMutex,portMAX_DELAY);
   bool old=alarms[ix].enabled;alarms[ix].enabled=!old;
-  if(alarms[ix].enabled){for(int i=0;i<alarmCount;++i){if(i!=ix&&alarms[i].enabled&&schedulesOverlap(alarms[ix],alarms[i])){alarms[ix].enabled=old;Serial.println("[ALARM] Cannot enable: schedule conflict");webNotice="Cannot enable: another enabled alarm has the same time on an overlapping day/date.";redirectHome();return;}}}
+  if(alarms[ix].enabled){for(int i=0;i<alarmCount;++i){if(i!=ix&&alarms[ix].file.length()&&alarms[i].file.length()&&alarms[i].enabled&&schedulesOverlap(alarms[ix],alarms[i])){alarms[ix].enabled=old;Serial.println("[ALARM] Cannot enable: schedule conflict");webNotice="Cannot enable: another enabled audio alarm has the same time on an overlapping day/date.";if(alarmMutex)xSemaphoreGive(alarmMutex);redirectHome();return;}}}
   if(!saveAlarmsToSD()){alarms[ix].enabled=old;Serial.println("[ALARM] Toggle save failed");webNotice="Could not save this alarm change to SD card.";}else webNotice=alarms[ix].enabled?"Alarm enabled.":"Alarm disabled.";
+  if(alarmMutex)xSemaphoreGive(alarmMutex);
   redirectHome();
 }
 
@@ -1911,9 +2231,10 @@ void handleSeek(){
   int pct=constrain(webServer.arg("p").toInt(),0,100); String path=currentTrack;
   File f=SD.open(path); if(!f){webServer.send(404,"text/plain","Track missing");return;} uint32_t size=f.size(); f.close();
   uint32_t bytePos=(uint32_t)(((uint64_t)size*pct)/100ULL);
-  // Reset decoder at the approximate MP3 byte position. Exact duration depends on VBR metadata.
-  bool ok=startTrack(path,bytePos);
-  if(!ok) webServer.send(500,"text/plain","Seek/restart failed"); else webServer.send(202,"text/plain","Seek queued");
+  AudioCommand c={}; c.type=AC_SEEK; c.bytePosition=bytePos;
+  snprintf(c.path,sizeof(c.path),"%s",path.c_str());
+  if(!queueAudioCommand(c)) webServer.send(503,"text/plain","Audio command queue full");
+  else webServer.send(202,"text/plain","Seek queued");
 }
 
 void handleApiStatus()
@@ -1930,38 +2251,19 @@ void handleApiStatus()
     ",\"durationMs\":" + String(trackDurationMs) +
     ",\"bass\":" + String(eqBass,1) + ",\"mid\":" + String(eqMid,1) + ",\"treble\":" + String(eqTreble,1) +
     ",\"upload\":" + String(uploadActive ? "true" : "false") +
-    ",\"sdTotal\":" + String((uint32_t)(SD.totalBytes() / 1048576ULL)) +
-    ",\"sdUsed\":" + String((uint32_t)(SD.usedBytes() / 1048576ULL)) + "}";
+    ",\"sdTotal\":" + String(sdTotalMiBCached) +
+    ",\"sdUsed\":" + String(sdUsedMiBCached) + "}";
   webServer.sendHeader("Cache-Control", "no-store");
   webServer.send(200, "application/json; charset=utf-8", j);
 }
 
 void handleApiList()
 {
-  String j = "[";
-  File dir = SD.open(currentFolder);
-  bool first = true;
-  if (dir && dir.isDirectory())
-  {
-    File e;
-    while ((e = dir.openNextFile()))
-    {
-      String n = getFileName(e.name()); bool isDir = e.isDirectory();
-      if (!isDir && !isMP3(n)) { e.close(); continue; }
-      if (n.endsWith(".tmp") || n.indexOf("..") >= 0) { e.close(); continue; }
-      String path = (currentFolder == "/") ? "/" + n : currentFolder + "/" + n;
-      int idx = -1;
-      if (!isDir) for (int i=0;i<playlistCount;i++) if (playlist[i] == path) { idx=i; break; }
-      if (!first) j += ","; first=false;
-      j += "{\"n\":\"" + jsonEscape(n) + "\",\"d\":" + String(isDir ? "true" : "false") +
-           ",\"s\":" + String((uint32_t)e.size()) + ",\"i\":" + String(idx) +
-           ",\"p\":\"" + jsonEscape(path) + "\"}";
-      e.close();
-    }
-    dir.close();
-  }
-  j += "]"; webServer.sendHeader("Cache-Control", "no-store"); webServer.send(200, "application/json; charset=utf-8", j);
+  webServer.sendHeader("Cache-Control", "no-store");
+  webServer.send(200, "application/json; charset=utf-8", cachedCurrentFolderListJson);
 }
+
+
 
 void handleApiTime()
 {
@@ -1976,7 +2278,7 @@ void handleApiAlarms()
 {
   String j="[";
   for(int i=0;i<alarmCount;++i){const AlarmItem& a=alarms[i]; if(i)j+=",";
-    j+="{\"id\":"+String(a.id)+",\"name\":\""+jsonEscape(a.name)+"\",\"time\":\""+jsonEscape(a.time)+"\",\"file\":\""+jsonEscape(a.file)+"\",\"enabled\":"+String(a.enabled?"true":"false")+",\"date\":\""+jsonEscape(a.date)+"\",\"schedule\":\""+jsonEscape(alarmScheduleText(a))+"\",\"days\":"+String(a.daysMask)+",\"repeat\":"+String(a.repeatCount)+",\"gain\":"+String(a.gain,2)+"}";
+    j+="{\"id\":"+String(a.id)+",\"name\":\""+jsonEscape(a.name)+"\",\"time\":\""+jsonEscape(a.time)+"\",\"file\":\""+jsonEscape(a.file)+"\",\"enabled\":"+String(a.enabled?"true":"false")+",\"date\":\""+jsonEscape(a.date)+"\",\"schedule\":\""+jsonEscape(alarmScheduleText(a))+"\",\"days\":"+String(a.daysMask)+",\"repeat\":"+String(a.repeatCount)+",\"gain\":"+String(a.gain,2)+",\"endTime\":\""+jsonEscape(a.endTime)+"\",\"relayMask\":"+String(a.relayMask)+"}";
   }
   j+="]"; webServer.sendHeader("Cache-Control","no-store"); webServer.send(200,"application/json; charset=utf-8",j);
 }
@@ -1986,7 +2288,22 @@ void appendMp3PathsJson(String& out, const String& folder, int depth, bool& firs
   if(depth>5)return; File dir=SD.open(folder); if(!dir||!dir.isDirectory()){if(dir)dir.close();return;}
   File e; while((e=dir.openNextFile())){String n=getFileName(e.name());bool isDir=e.isDirectory();String p=(folder=="/")?"/"+n:folder+"/"+n;e.close();if(n.indexOf("..")>=0||n.endsWith(".tmp"))continue;if(isDir)appendMp3PathsJson(out,p,depth+1,first);else if(isMP3(n)&&safePath(p)){if(!first)out+=",";first=false;out+="\""+jsonEscape(p)+"\"";}}dir.close();
 }
-void handleApiMp3(){String j="[";bool first=true;appendMp3PathsJson(j,"/",0,first);j+="]";webServer.send(200,"application/json; charset=utf-8",j);}
+
+// Recursive SD enumeration happens at boot and after file mutations, not
+// while the user is simply opening the alarms tab.
+void rebuildMp3PathsCache()
+{
+  if(!sdReady){cachedMp3PathsJson="[]";return;}
+  String j="[";
+  bool first=true;
+  appendMp3PathsJson(j,"/",0,first);
+  j+="]";
+  cachedMp3PathsJson=j;
+}
+void handleApiMp3()
+{
+  webServer.send(200,"application/json; charset=utf-8",cachedMp3PathsJson);
+}
 
 bool validFolderName(String n)
 {
@@ -2001,7 +2318,7 @@ void handleMakeFolder()
   String path=(currentFolder=="/")?"/"+n:currentFolder+"/"+n;
   if(SD.exists(path)){webServer.send(409,"text/plain","Already exists");return;}
   if(!SD.mkdir(path)){webServer.send(500,"text/plain","mkdir failed");return;}
-  buildPlaylist();webServer.send(200,"text/plain","OK");
+  buildPlaylist();rebuildMp3PathsCache();webServer.send(200,"text/plain","OK");
 }
 void handleRemoveFolder()
 {
@@ -2010,7 +2327,7 @@ void handleRemoveFolder()
   File d=SD.open(path);if(!d||!d.isDirectory()){if(d)d.close();webServer.send(400,"text/plain","Not a directory");return;}
   File e=d.openNextFile();if(e){e.close();d.close();webServer.send(409,"text/plain","Directory not empty");return;}d.close();
   if(!SD.rmdir(path)){webServer.send(500,"text/plain","rmdir failed");return;}
-  if(currentFolder==path)currentFolder="/";buildPlaylist();webServer.send(200,"text/plain","OK");
+  if(currentFolder==path)currentFolder="/";buildPlaylist();rebuildMp3PathsCache();webServer.send(200,"text/plain","OK");
 }
 
 bool validFolderName(String n);
@@ -2022,9 +2339,9 @@ bool copyTree(const String& src,const String& dst,int depth=0){
   in.close();if(!SD.mkdir(dst))return false;File dir=SD.open(src);if(!dir)return false;File e;while((e=dir.openNextFile())){String n=getFileName(e.name());bool childDir=e.isDirectory();e.close();String a=src=="/"?"/"+n:src+"/"+n;String b=dst=="/"?"/"+n:dst+"/"+n;if(!childDir&&!isMP3(n))continue;if(!copyTree(a,b,depth+1)){dir.close();return false;}}dir.close();return true;
 }
 void handleDownload(){String path=normalizePath(webServer.arg("path"));if(!safePath(path)||!SD.exists(path)){webServer.send(404,"text/plain","Not found");return;}File f=SD.open(path,FILE_READ);if(!f||f.isDirectory()){if(f)f.close();webServer.send(400,"text/plain","File required");return;}String name=getFileName(path);webServer.sendHeader("Content-Disposition","attachment; filename=\""+name+"\"");webServer.streamFile(f,"application/octet-stream");f.close();}
-void handleRename(){String path=normalizePath(webServer.arg("path"));String name=webServer.arg("name");name.trim();if(!safePath(path)||path=="/"||!SD.exists(path)||!validFolderName(name)){webServer.send(400,"text/plain","Invalid path/name");return;}int slash=path.lastIndexOf('/');String parent=slash<=0?"/":path.substring(0,slash);String dst=parent=="/"?"/"+name:parent+"/"+name;if(!isDirectoryPath(path)&&isMP3(path)&&!isMP3(name))dst+=".mp3";if(SD.exists(dst)){webServer.send(409,"text/plain","Already exists");return;}if(path==currentTrack)stopAudio();if(!SD.rename(path,dst)){webServer.send(500,"text/plain","Rename failed");return;}if(currentFolder==path)currentFolder=dst;buildPlaylist();webServer.send(200,"text/plain","OK");}
-void handleCopy(){String path=normalizePath(webServer.arg("path"));String dst=normalizePath(webServer.arg("dest"));if(!safePath(path)||!safePath(dst)||path=="/"||dst=="/"||path==dst||dst.startsWith(path+"/")){webServer.send(400,"text/plain","Invalid paths");return;}if(!SD.exists(path)){webServer.send(404,"text/plain","Source missing");return;}if(!copyTree(path,dst)){webServer.send(500,"text/plain","Copy failed; destination may exist or SD may be full");return;}buildPlaylist();webServer.send(200,"text/plain","OK");}
-void handleMove(){String path=normalizePath(webServer.arg("path"));String dst=normalizePath(webServer.arg("dest"));if(!safePath(path)||!safePath(dst)||path=="/"||dst=="/"||path==dst||dst.startsWith(path+"/")){webServer.send(400,"text/plain","Invalid paths");return;}if(!SD.exists(path)||SD.exists(dst)){webServer.send(409,"text/plain","Missing source or destination exists");return;}if(path==currentTrack)stopAudio();if(!SD.rename(path,dst)){webServer.send(500,"text/plain","Move failed");return;}if(currentFolder==path)currentFolder="/";buildPlaylist();webServer.send(200,"text/plain","OK");}
+void handleRename(){String path=normalizePath(webServer.arg("path"));String name=webServer.arg("name");name.trim();if(!safePath(path)||path=="/"||!SD.exists(path)||!validFolderName(name)){webServer.send(400,"text/plain","Invalid path/name");return;}int slash=path.lastIndexOf('/');String parent=slash<=0?"/":path.substring(0,slash);String dst=parent=="/"?"/"+name:parent+"/"+name;if(!isDirectoryPath(path)&&isMP3(path)&&!isMP3(name))dst+=".mp3";if(SD.exists(dst)){webServer.send(409,"text/plain","Already exists");return;}if(path==currentTrack&&!stopAudioForStorageOperation()){webServer.send(503,"text/plain","Audio task did not stop in time");return;}if(!SD.rename(path,dst)){webServer.send(500,"text/plain","Rename failed");return;}if(currentFolder==path)currentFolder=dst;buildPlaylist();rebuildMp3PathsCache();webServer.send(200,"text/plain","OK");}
+void handleCopy(){String path=normalizePath(webServer.arg("path"));String dst=normalizePath(webServer.arg("dest"));if(!safePath(path)||!safePath(dst)||path=="/"||dst=="/"||path==dst||dst.startsWith(path+"/")){webServer.send(400,"text/plain","Invalid paths");return;}if(!SD.exists(path)){webServer.send(404,"text/plain","Source missing");return;}if(!copyTree(path,dst)){webServer.send(500,"text/plain","Copy failed; destination may exist or SD may be full");return;}buildPlaylist();rebuildMp3PathsCache();webServer.send(200,"text/plain","OK");}
+void handleMove(){String path=normalizePath(webServer.arg("path"));String dst=normalizePath(webServer.arg("dest"));if(!safePath(path)||!safePath(dst)||path=="/"||dst=="/"||path==dst||dst.startsWith(path+"/")){webServer.send(400,"text/plain","Invalid paths");return;}if(!SD.exists(path)||SD.exists(dst)){webServer.send(409,"text/plain","Missing source or destination exists");return;}if(path==currentTrack&&!stopAudioForStorageOperation()){webServer.send(503,"text/plain","Audio task did not stop in time");return;}if(!SD.rename(path,dst)){webServer.send(500,"text/plain","Move failed");return;}if(currentFolder==path)currentFolder="/";buildPlaylist();rebuildMp3PathsCache();webServer.send(200,"text/plain","OK");}
 bool isDirectoryPath(const String& path){File f=SD.open(path);bool d=f&&f.isDirectory();if(f)f.close();return d;}
 
 void handleNotFound()
@@ -2064,14 +2381,6 @@ void setupTft()
     TFT_BLACK
   );
 
-  TJpgDec.setJpgScale(
-    1
-  );
-
-  TJpgDec.setCallback(
-    tftOutput
-  );
-
   Serial.print(
     "[TFT] READY: "
   );
@@ -2090,735 +2399,25 @@ void setupTft()
 }
 
 // ============================================================
-// FREE JPEG BUFFER
+// SD-LOCKED WEB HANDLERS
+// Only handlers that actually access the SD card take sdMutex.
+// Lightweight controls/status requests must not block the decoder.
 // ============================================================
 
-void freeJpegBuffer()
-{
-  if (jpgBuffer != nullptr)
-  {
-    free(jpgBuffer);
-
-    jpgBuffer = nullptr;
-  }
-
-  jpgSize = 0;
-  jpgCapacity = 0;
-}
-
-// ============================================================
-// RESERVE JPEG BUFFER
-// ============================================================
-
-bool reserveJpegBuffer(
-  size_t required
-)
-{
-  if (required > MAX_JPEG_SIZE)
-  {
-    return false;
-  }
-
-  if (required <= jpgCapacity)
-  {
-    return true;
-  }
-
-  size_t newCapacity;
-
-  if (jpgCapacity == 0)
-  {
-    newCapacity = 16 * 1024;
-  }
-  else
-  {
-    newCapacity = jpgCapacity;
-  }
-
-  while (newCapacity < required)
-  {
-    newCapacity *= 2;
-
-    if (newCapacity > MAX_JPEG_SIZE)
-    {
-      newCapacity = MAX_JPEG_SIZE;
-      break;
-    }
-  }
-
-  // Keep a safety margin for Wi-Fi, the web server, JPEG decoding and TFT work.
-  // ESP32-WROOM boards commonly have no PSRAM, so the nominal file-size limit
-  // must never be treated as a guaranteed allocatable RAM size.
-  const size_t freeHeap = ESP.getFreeHeap();
-  if (freeHeap <= JPEG_HEAP_RESERVE || newCapacity > freeHeap - JPEG_HEAP_RESERVE)
-  {
-    Serial.printf("[RAM] JPEG buffer denied | need=%u | free=%u | reserve=%u\n",
-                  (unsigned)newCapacity, (unsigned)freeHeap, (unsigned)JPEG_HEAP_RESERVE);
-    return false;
-  }
-
-  uint8_t* newBuffer =
-    (uint8_t*)realloc(
-      jpgBuffer,
-      newCapacity
-    );
-
-  if (newBuffer == nullptr)
-  {
-    return false;
-  }
-
-  jpgBuffer = newBuffer;
-  jpgCapacity = newCapacity;
-
-  return true;
-}
-
-// ============================================================
-// DRAW JPEG FROM RAM
-// ============================================================
-
-bool drawRamJpeg()
-{
-  if (
-    jpgBuffer == nullptr ||
-    jpgSize == 0
-  )
-  {
-    Serial.println(
-      "[IMAGE] No JPEG in RAM"
-    );
-
-    return false;
-  }
-
-  uint16_t imageWidth = 0;
-  uint16_t imageHeight = 0;
-
-  JRESULT sizeResult =
-    TJpgDec.getJpgSize(
-      &imageWidth,
-      &imageHeight,
-      jpgBuffer,
-      jpgSize
-    );
-
-  if (sizeResult != JDR_OK)
-  {
-    Serial.print(
-      "[IMAGE] JPEG size error: "
-    );
-
-    Serial.println(
-      (int)sizeResult
-    );
-
-    return false;
-  }
-
-  if (imageWidth > tft.width() || imageHeight > tft.height())
-  {
-    Serial.printf("[IMAGE] JPEG dimensions exceed TFT: %u x %u (TFT %u x %u)\n",
-                  imageWidth, imageHeight, tft.width(), tft.height());
-    return false;
-  }
-
-  Serial.print(
-    "[IMAGE] JPEG: "
-  );
-
-  Serial.print(
-    imageWidth
-  );
-
-  Serial.print(
-    " x "
-  );
-
-  Serial.print(
-    imageHeight
-  );
-
-  Serial.print(
-    " / "
-  );
-
-  Serial.print(
-    jpgSize
-  );
-
-  Serial.println(
-    " bytes"
-  );
-
-  tft.fillScreen(
-    TFT_BLACK
-  );
-
-  JRESULT drawResult =
-    TJpgDec.drawJpg(
-      0,
-      0,
-      jpgBuffer,
-      jpgSize
-    );
-
-  if (drawResult != JDR_OK)
-  {
-    Serial.print(
-      "[IMAGE] JPEG draw error: "
-    );
-
-    Serial.println(
-      (int)drawResult
-    );
-
-    return false;
-  }
-
-  Serial.println(
-    "[IMAGE] DISPLAY OK"
-  );
-
-  return true;
-}
-
-// ============================================================
-// WEB PAGE
-// ============================================================
-
-const char MAIN_PAGE[] PROGMEM = R"rawliteral(
-<!DOCTYPE html>
-<html lang="fa" dir="rtl">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ESP32 Display Editor - V4 SD</title>
-<style>
-*{box-sizing:border-box}
-:root{color-scheme:dark;--bg:#080f1c;--panel:#111d2d;--panel2:#0d1725;--line:#26384d;--text:#eaf1fa;--muted:#91a4ba;--mint:#61e2bd;--blue:#5b9cff;--shadow:0 16px 38px rgba(0,0,0,.24)}
-body{margin:0;padding:24px clamp(12px,2.4vw,32px) 36px;background:radial-gradient(ellipse at 12% 0%,rgba(38,105,143,.22),transparent 34%),radial-gradient(ellipse at 92% 10%,rgba(75,63,151,.18),transparent 30%),var(--bg);color:var(--text);font-family:Tahoma,Arial,sans-serif;line-height:1.55}
-.appHeader{max-width:1280px;margin:0 auto 20px;padding:22px 24px;border:1px solid #2c435a;border-radius:20px;background:linear-gradient(120deg,rgba(23,43,65,.98),rgba(17,29,47,.96));box-shadow:var(--shadow);position:relative;overflow:hidden}
-.appHeader:after{content:"";position:absolute;inset:auto -60px -110px auto;width:260px;height:260px;border:1px solid rgba(97,226,189,.16);border-radius:50%;box-shadow:0 0 0 24px rgba(97,226,189,.035),0 0 0 50px rgba(97,226,189,.025);pointer-events:none}
-.brandLine{display:flex;align-items:center;gap:12px;margin-bottom:12px}.brandMark{width:42px;height:42px;border-radius:13px;display:grid;place-items:center;background:linear-gradient(145deg,#2c9b9b,#2762a5);font-size:21px;box-shadow:0 8px 22px rgba(31,143,153,.22)}
-.brandName{font-size:11px;letter-spacing:1.8px;font-weight:bold;color:#9eb5cb}.versionTag{margin-right:auto;border:1px solid rgba(97,226,189,.28);background:rgba(97,226,189,.08);color:#91f0d4;border-radius:30px;padding:5px 11px;font-size:11px;white-space:nowrap}
-h1{text-align:right;font-size:clamp(21px,3vw,30px);line-height:1.35;margin:0 0 6px;font-weight:800}.sub{text-align:right;color:#a9bbce;margin:0;max-width:760px;font-size:13px}
-.panel{max-width:1280px;margin:0 auto 16px;padding:18px;background:linear-gradient(155deg,rgba(20,34,52,.98),rgba(14,25,40,.98));border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);min-width:0}
-.panelTitle{font-weight:800;color:#9cebd5;margin-bottom:14px;padding-bottom:10px;border-bottom:1px solid rgba(119,153,181,.16);display:flex;align-items:center;gap:9px}.panelTitle:before{content:"";width:4px;height:18px;border-radius:5px;background:linear-gradient(#6ce6c4,#579bff)}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px;align-items:end}
-.field{display:flex;flex-direction:column;gap:6px;text-align:right;min-width:0}.field label{font-size:12px;color:#c2d0df}.field input,.field select,.field textarea{width:100%;min-width:0;padding:10px 11px;border:1px solid #354b63;border-radius:9px;background:#091523;color:#f5f8fc;font-size:14px;outline:none;transition:border-color .18s,box-shadow .18s}.field input:focus,.field select:focus,.field textarea:focus{border-color:#57bfa9;box-shadow:0 0 0 3px rgba(87,191,169,.13)}
-.field input[type=color]{height:42px;padding:4px}.field input[type=range]{padding:0;accent-color:#58d4b5}.field textarea{min-height:68px;resize:vertical}
-button{border:1px solid rgba(255,255,255,.07);border-radius:9px;padding:10px 14px;font-size:13px;font-weight:700;cursor:pointer;color:#fff;background:#344a62;transition:transform .16s,filter .16s,box-shadow .16s}button:hover{filter:brightness(1.13);transform:translateY(-1px);box-shadow:0 6px 16px rgba(0,0,0,.2)}button:active{transform:translateY(0)}button:disabled{opacity:.48;cursor:not-allowed;transform:none;box-shadow:none}
-.row{display:flex;flex-wrap:wrap;gap:9px;align-items:center;margin-top:13px}.primary{background:linear-gradient(135deg,#286fe0,#3c8ce9)}.good{background:linear-gradient(135deg,#117b62,#169d78)}.danger{background:linear-gradient(135deg,#a5324d,#c34a59)}.muted{background:#344256}.purple{background:linear-gradient(135deg,#6746a9,#815ac8)}
-.layout{max-width:1280px;margin:auto;display:grid;grid-template-columns:minmax(0,1.55fr) minmax(300px,1fr);gap:16px;align-items:start}.previewPanel{min-width:0}.previewContainer{display:grid;grid-template-columns:1fr 1fr;gap:12px}.previewTitle{text-align:center;font-weight:bold;font-size:12px;margin:0 0 8px;color:#c9d9e8}canvas{display:block;width:100%;height:auto;border:1px solid #3d5a75;border-radius:10px;background:#000;touch-action:none;box-shadow:0 8px 20px rgba(0,0,0,.25)}
-.layers{display:flex;flex-direction:column;gap:7px;max-height:220px;overflow:auto;padding:2px}.layerItem{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 11px;background:#0b1725;border:1px solid #2b3d51;border-radius:9px;cursor:pointer;transition:background .15s,border-color .15s}.layerItem:hover{background:#13263a}.layerItem.active{border-color:#58d4b5;background:rgba(36,111,96,.2);box-shadow:inset 0 0 0 1px rgba(88,212,181,.12)}
-.small{font-size:11px;color:#9eafc2}.hint{font-size:12px;color:#9fb1c5;line-height:1.9;margin-top:9px}.status{max-width:1280px;min-height:44px;margin:14px auto 18px;padding:11px 15px;text-align:right;color:#d9e8f4;background:rgba(20,39,58,.92);border:1px solid #2e4861;border-right:4px solid var(--mint);border-radius:10px;box-shadow:0 8px 22px rgba(0,0,0,.15)}.pill{display:inline-block;background:#20384d;border:1px solid #36536c;border-radius:20px;padding:5px 10px;font-size:11px;color:#b8cce0}
-#displaySize,#storageStatus{padding:9px 11px;border-radius:9px;background:#0b1927;border:1px solid #263d52}#storageStatus{color:#8edfc8}
-@media(max-width:900px){.layout{grid-template-columns:1fr}.appHeader{padding:19px}}
-@media(max-width:560px){body{padding:12px 10px 26px}.appHeader{padding:16px;border-radius:15px}.brandMark{width:36px;height:36px}.brandName{font-size:9px;letter-spacing:1px}.versionTag{font-size:10px;padding:4px 8px}.panel{padding:14px;border-radius:13px}.previewContainer{grid-template-columns:1fr 1fr;gap:8px}.row button{flex:1 1 auto}.status{font-size:12px}}
-@media(max-width:380px){.previewContainer{grid-template-columns:1fr}}
-</style>
-</head>
-<body>
-<header class="appHeader">
- <div class="brandLine"><div class="brandMark">▦</div><div class="brandName">PADHANIS · DISPLAY STUDIO</div><span class="versionTag">نسخه ۴ · ذخیره‌سازی SD</span></div>
- <h1>استودیوی طراحی و کنترل نمایشگر ESP32</h1>
- <div class="sub">ساخت صحنه با لایه‌های متن، تصویر و ایموجی؛ تنظیم رنگ و افکت؛ پیش‌نمایش دقیق و ارسال مستقیم به نمایشگر TFT</div>
-</header>
-
-<div class="panel">
- <div class="panelTitle">۱) پس‌زمینه و کادر نمایشگر</div>
- <div class="grid">
-  <div class="field"><label>تصویر پس‌زمینه</label><input id="fileInput" type="file" accept="image/*"></div>
-  <div class="field"><label>X</label><input id="frameX" type="number" min="0" value="0"></div>
-  <div class="field"><label>Y</label><input id="frameY" type="number" min="0" value="0"></div>
-  <div class="field"><label>عرض کادر</label><input id="frameW" type="number" min="1" value="300"></div>
-  <div class="field"><label>ارتفاع کادر</label><input id="frameH" type="number" min="1" value="240"></div>
- </div>
- <div id="displaySize" class="hint">در حال خواندن رزولوشن TFT...</div>
- <div class="hint" id="storageStatus">در حال بررسی کارت حافظه...</div>
- <div class="row">
-  <button class="primary" id="zoomOut">Zoom −</button><button class="primary" id="zoomIn">Zoom +</button><button class="primary" id="rotate">چرخش ۹۰ درجه</button><button class="muted" id="center">مرکز تصویر</button><button class="muted" id="reset">بازنشانی</button>
- </div>
-</div>
-
-<div class="layout">
- <div class="panel previewPanel">
-  <div class="panelTitle">۲) پیش‌نمایش صحنه</div>
-  <div class="previewContainer">
-   <div><div class="previewTitle" style="color:#60a5fa">پیش‌نمایش اصلی</div><canvas id="originalCanvas" width="300" height="240"></canvas></div>
-   <div><div class="previewTitle" style="color:#4ade80">خروجی اصلاح‌شده TFT</div><canvas id="correctedCanvas" width="300" height="240"></canvas></div>
-  </div>
-  <div class="hint">برای جابه‌جایی، لایه را از فهرست انتخاب کن و روی پیش‌نمایش بکش. اگر هیچ لایه‌ای انتخاب نشده باشد، تصویر پس‌زمینه جابه‌جا می‌شود.</div>
-  <div class="row"><button class="good" id="sendCurrent">ارسال تصویر فعلی به TFT</button><button class="purple" id="playTft">اجرای افکت روی TFT</button><button class="muted" id="stopAnim">توقف پیش‌نمایش</button></div>
-  <div class="hint">برای حرکت لایه، آن را انتخاب کن و روی یکی از پیش‌نمایش‌ها بکش. در ارسال انیمیشن، فقط محدوده متحرک فرستاده می‌شود؛ سرعت نهایی به اندازه تصویر و کیفیت ارتباط Wi‑Fi بستگی دارد.</div><div class="small" id="animStats">فریم ارسالی: —</div>
- </div>
-
- <div>
-  <div class="panel">
-   <div class="panelTitle">۳) افزودن المان به صحنه</div>
-   <div class="field"><label>متن جدید</label><textarea id="newText" placeholder="متن خود را بنویس..."></textarea></div>
-   <div class="row"><button class="primary" id="addText">افزودن متن</button></div>
-   <div class="grid" style="margin-top:10px">
-    <div class="field"><label>ایموجی</label><input id="newEmoji" type="text" value="⭐" maxlength="12"></div>
-    <div class="field"><label>تصویر / PNG شفاف</label><input id="overlayFile" type="file" accept="image/*"></div>
-   </div>
-   <div class="row"><button class="primary" id="addEmoji">افزودن ایموجی</button><button class="primary" id="addImage">افزودن تصویر</button></div>
-   <div class="hint">PNG با پس‌زمینه شفاف در مرورگر حفظ می‌شود؛ هنگام ارسال، همه لایه‌ها روی پس‌زمینه ترکیب و به یک تصویر JPEG تبدیل می‌شوند.</div>
-  </div>
-
-  <div class="panel">
-   <div class="panelTitle">۴) لایه‌ها</div>
-   <div id="layerList" class="layers"><div class="small">هنوز المانی اضافه نشده است.</div></div>
-   <div class="row"><button class="muted" id="showLayer">نمایش</button><button class="muted" id="hideLayer">پنهان‌کردن</button><button class="muted" id="layerUp">یک لایه جلو</button><button class="muted" id="layerDown">یک لایه عقب</button><button class="danger" id="deleteLayer">حذف لایه</button></div>
-  </div>
-
-  <div class="panel">
-   <div class="panelTitle">۵) تنظیم المان انتخاب‌شده</div>
-   <div class="grid">
-    <div class="field"><label>متن</label><textarea id="propText"></textarea></div>
-    <div class="field"><label>فونت</label><select id="propFont"><option value="Tahoma">Tahoma</option><option value="Arial">Arial</option><option value="Verdana">Verdana</option><option value="Georgia">Georgia</option><option value="Courier New">Courier New</option><option value="sans-serif">Sans-serif</option><option value="serif">Serif</option></select></div>
-    <div class="field"><label>اندازه فونت (px)</label><input id="propSize" type="number" min="6" max="180" value="28"></div>
-    <div class="field"><label>رنگ</label><input id="propColor" type="color" value="#ffffff"></div>
-    <div class="field"><label>مختصات X</label><input id="propX" type="number" value="20"></div>
-    <div class="field"><label>مختصات Y</label><input id="propY" type="number" value="50"></div>
-    <div class="field"><label>عرض تصویر</label><input id="propW" type="number" min="1" value="80"></div>
-    <div class="field"><label>ارتفاع تصویر</label><input id="propH" type="number" min="1" value="80"></div>
-    <div class="field"><label>ضخامت متن</label><select id="propWeight"><option value="normal">معمولی</option><option value="bold">ضخیم</option></select></div>
-    <div class="field"><label>تراز متن</label><select id="propAlign"><option value="left">چپ</option><option value="center">وسط</option><option value="right">راست</option></select></div>
-    <div class="field"><label>شکل تصویر</label><select id="propShape"><option value="rect">مستطیل</option><option value="round">گوشه‌گرد</option><option value="circle">دایره / بیضی</option><option value="squircle">گوشه نرم</option></select></div>
-    <div class="field"><label>گردی گوشه (px)</label><input id="propRadius" type="number" min="0" max="300" value="14"></div>
-    <div class="field"><label>افکت لایه</label><select id="propEffect"><option value="none">بدون افکت</option><option value="shadow">سایه</option><option value="glow">درخشش</option><option value="outline">حاشیه</option></select></div>
-    <div class="field"><label>رنگ افکت</label><input id="propEffectColor" type="color" value="#ffffff"></div>
-    <div class="field"><label>شدت افکت</label><input id="propEffectAmount" type="number" min="0" max="40" value="8"></div>
-   </div>
-   <div class="row"><label class="small"><input id="propVisible" type="checkbox" checked> قابل مشاهده</label><label class="small"><input id="propBold" type="checkbox"> Bold</label><button class="good" id="applyProps">اعمال تغییرات</button></div>
-   <div class="field" style="margin-top:10px"><label>افزودن فونت اختصاصی (TTF / OTF)</label><input id="fontFile" type="file" accept=".ttf,.otf,font/ttf,font/otf"></div>
-  </div>
-
-  <div class="panel">
-   <div class="panelTitle">۶) انیمیشن‌های آماده</div>
-   <div class="grid">
-    <div class="field"><label>نوع افکت</label><select id="animationType">
-     <option value="fade">۱. ظاهرشدن تدریجی</option><option value="left">۲. ورود از چپ</option><option value="right">۳. ورود از راست</option><option value="top">۴. ورود از بالا</option><option value="bottom">۵. ورود از پایین</option><option value="zoom">۶. بزرگ‌شدن</option><option value="zoomout">۷. کوچک‌شدن تا اندازه اصلی</option><option value="pop">۸. پرش (Pop)</option><option value="type">۹. تایپ حرف‌به‌حرف</option><option value="words">۱۰. نمایش کلمه‌به‌کلمه</option>
-    </select></div>
-    <div class="field"><label>مدت (میلی‌ثانیه)</label><input id="animationDuration" type="number" min="300" max="10000" step="100" value="1400"></div>
-   </div>
-   <div class="row"><button class="purple" id="previewAnim">پیش‌نمایش افکت</button><button class="muted" id="applyAnim">ذخیره افکت برای لایه</button></div>
-   <div class="hint">افکت برای لایه انتخاب‌شده ذخیره می‌شود. در این نسخه هر بار افکت لایه انتخاب‌شده اجرا می‌شود؛ کنترل‌های شرطی و زنجیره‌سازی رویدادها مرحله بعدی توسعه محیط اسکرچ‌مانند هستند.</div>
-  </div>
-
-  <div class="panel">
-   <div class="panelTitle">۷) تنظیمات رنگ خروجی</div>
-   <div class="field"><label>حالت تصویر</label><select id="displayMode"><option value="normal">طبیعی</option><option value="vivid">زنده و اشباع</option><option value="warm">گرم</option><option value="cool">سرد</option><option value="mono">سیاه‌وسفید</option><option value="high">کنتراست زیاد</option><option value="soft">کنتراست نرم</option></select></div>
-   <div class="field" style="margin-top:10px"><label>روشنایی پردازش تصویر: <span id="brightnessVal">100%</span></label><input id="brightness" type="range" min="40" max="160" value="100"></div>
-   <div class="field" style="margin-top:10px"><label>کنتراست پردازش تصویر: <span id="contrastVal">100%</span></label><input id="contrast" type="range" min="40" max="180" value="100"></div>
-   <div class="field" style="margin-top:10px"><label>اشباع رنگ: <span id="saturationVal">100%</span></label><input id="saturation" type="range" min="0" max="180" value="100"></div>
-   <div class="hint">این تنظیمات رنگ پیکسل‌های خروجی را تغییر می‌دهند، نه ولتاژ نور پس‌زمینه یا کنتراست الکتریکی پنل TFT.</div>
-  </div>
- </div>
-</div>
-<div id="status" class="status">در انتظار انتخاب تصویر...</div>
-
-<script>
-'use strict';
-const $=id=>document.getElementById(id);
-const originalCanvas=$('originalCanvas'), correctedCanvas=$('correctedCanvas');
-const originalCtx=originalCanvas.getContext('2d'), correctedCtx=correctedCanvas.getContext('2d',{willReadFrequently:true});
-let displayWidth=300,displayHeight=240,backgroundImage=new Image(),backgroundLoaded=false,backgroundUrl=null;
-let patchCanvas=document.createElement('canvas'),patchCtx=patchCanvas.getContext('2d');
-let scale=1,rotation=0,offsetX=0,offsetY=0,layers=[],selectedId=null,nextId=1,dragging=false,dragInfo=null,animationToken=0,customFontUrls=[],networkUploadBusy=false;
-const statusText=$('status');
-function status(s){statusText.textContent=s}
-function num(id,def){const v=Number($(id).value);return Number.isFinite(v)?v:def}
-function frame(){const w=Math.max(1,Math.min(displayWidth,num('frameW',displayWidth))),h=Math.max(1,Math.min(displayHeight,num('frameH',displayHeight)));return{x:Math.max(0,Math.min(displayWidth-w,num('frameX',0))),y:Math.max(0,Math.min(displayHeight-h,num('frameY',0))),width:w,height:h}}
-function normalizeFrame(){const f=frame();$('frameX').value=f.x;$('frameY').value=f.y;$('frameW').value=f.width;$('frameH').value=f.height;$('frameX').max=displayWidth-f.width;$('frameY').max=displayHeight-f.height;drawBoth()}
-function selected(){return layers.find(x=>x.id===selectedId)||null}
-function loadDisplayInfo(){fetch('/display-info',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error('HTTP '+r.status);return r.json()}).then(v=>{const w=Number(v.width),h=Number(v.height);if(!Number.isInteger(w)||!Number.isInteger(h)||w<1||h<1||w>1000||h>1000)throw Error('رزولوشن نامعتبر');displayWidth=w;displayHeight=h;[originalCanvas,correctedCanvas].forEach(c=>{c.width=w;c.height=h});$('frameW').value=w;$('frameH').value=h;$('frameX').value=0;$('frameY').value=0;$('displaySize').textContent='رزولوشن واقعی TFT: '+w+' × '+h+' پیکسل';normalizeFrame()}).catch(e=>{console.error(e);$('displaySize').textContent='خواندن رزولوشن ناموفق بود؛ پیش‌نمایش 300×240 استفاده می‌شود.'})}
-function drawBackground(ctx){ctx.fillStyle='#000';ctx.fillRect(0,0,displayWidth,displayHeight);if(!backgroundLoaded)return;const f=frame(),base=Math.min(f.width/backgroundImage.width,f.height/backgroundImage.height);ctx.save();ctx.beginPath();ctx.rect(f.x,f.y,f.width,f.height);ctx.clip();ctx.translate(f.x+f.width/2+offsetX,f.y+f.height/2+offsetY);ctx.rotate(rotation*Math.PI/180);ctx.scale(base*scale,base*scale);ctx.drawImage(backgroundImage,-backgroundImage.width/2,-backgroundImage.height/2);ctx.restore()}
-function easeOut(p){return 1-Math.pow(1-p,3)}
-function effectState(layer,p){const type=layer.anim||'fade',q=easeOut(Math.max(0,Math.min(1,p)));let a=1,x=0,y=0,s=1;if(type==='fade')a=q;if(type==='left')x=-(1-q)*displayWidth*.35;if(type==='right')x=(1-q)*displayWidth*.35;if(type==='top')y=-(1-q)*displayHeight*.35;if(type==='bottom')y=(1-q)*displayHeight*.35;if(type==='zoom')s=.12+.88*q;if(type==='zoomout')s=1.8-.8*q;if(type==='pop')s=q<.78?(.15+1.12*(q/.78)):(1.27-.27*((q-.78)/.22));return{a,x,y,s}}
-function wrapText(ctx,text,maxWidth){const lines=[];String(text).split('\n').forEach(part=>{const words=part.split(/\s+/);let line='';for(const word of words){const test=line?line+' '+word:word;if(line&&ctx.measureText(test).width>maxWidth){lines.push(line);line=word}else line=test}lines.push(line)});return lines}
-function roundedPath(ctx,x,y,w,h,r){r=Math.max(0,Math.min(r,w/2,h/2));ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath()}
-function drawLayer(ctx,l,progress=1){if(!l.visible)return;let p=progress;if(l.id!==selectedId)p=1;const st=effectState(l,p);if(l.anim==='type'&&l.kind==='text')l._renderText=String(l.text).slice(0,Math.ceil(String(l.text).length*p));else if(l.anim==='words'&&l.kind==='text'){const words=String(l.text).split(/\s+/);l._renderText=words.slice(0,Math.ceil(words.length*p)).join(' ')}else l._renderText=l.text;
-ctx.save();ctx.globalAlpha=st.a;ctx.translate(l.x+st.x,l.y+st.y);ctx.scale(st.s,st.s);
-const amount=Math.max(0,Math.min(40,Number(l.effectAmount)||0));if(l.effect==='shadow'){ctx.shadowColor=l.effectColor||'#000000';ctx.shadowBlur=amount;ctx.shadowOffsetX=amount*.35;ctx.shadowOffsetY=amount*.35}else if(l.effect==='glow'){ctx.shadowColor=l.effectColor||'#ffffff';ctx.shadowBlur=amount*1.6}else if(l.effect==='outline'){ctx.shadowColor=l.effectColor||'#ffffff';ctx.shadowBlur=amount*.35}
-if(l.kind==='image'&&l.img){const w=l.w,h=l.h,x=-w/2,y=-h/2,shape=l.shape||'rect';ctx.save();if(shape==='circle'){ctx.beginPath();ctx.ellipse(0,0,w/2,h/2,0,0,Math.PI*2);ctx.clip()}else if(shape==='round'||shape==='squircle'){roundedPath(ctx,x,y,w,h,shape==='squircle'?Math.min(w,h)*.32:(l.radius??14));ctx.clip()}ctx.drawImage(l.img,x,y,w,h);ctx.restore();if(l.effect==='outline'){ctx.save();ctx.shadowBlur=0;ctx.strokeStyle=l.effectColor||'#ffffff';ctx.lineWidth=Math.max(1,amount/3);if(shape==='circle'){ctx.beginPath();ctx.ellipse(0,0,w/2,h/2,0,0,Math.PI*2);ctx.stroke()}else if(shape==='round'||shape==='squircle'){roundedPath(ctx,x,y,w,h,shape==='squircle'?Math.min(w,h)*.32:(l.radius??14));ctx.stroke()}else ctx.strokeRect(x,y,w,h);ctx.restore()}}
-else{const size=l.size||28;ctx.font=(l.weight||'normal')+' '+size+'px "'+(l.font||'Tahoma')+'"';ctx.fillStyle=l.color||'#ffffff';ctx.textAlign=l.align||'center';ctx.textBaseline='middle';const txt=(l._renderText===undefined?l.text:l._renderText)||'';const lines=wrapText(ctx,txt,Math.max(20,l.maxWidth||displayWidth*.85));const lineH=size*1.25;if(l.effect==='outline'){ctx.shadowBlur=0;ctx.lineWidth=Math.max(1,amount/3);ctx.strokeStyle=l.effectColor||'#000000';lines.forEach((line,i)=>ctx.strokeText(line,0,(i-(lines.length-1)/2)*lineH))}lines.forEach((line,i)=>ctx.fillText(line,0,(i-(lines.length-1)/2)*lineH))}
-ctx.restore()}
-function renderScene(ctx,progress=1){drawBackground(ctx);layers.forEach(l=>drawLayer(ctx,l,progress))}
-function applyColorMode(){const data=correctedCtx.getImageData(0,0,displayWidth,displayHeight),p=data.data,mode=$('displayMode').value;let bright=num('brightness',100)/100,contrast=num('contrast',100)/100,sat=num('saturation',100)/100;if(mode==='vivid')sat*=1.35;if(mode==='warm'){}if(mode==='cool'){}if(mode==='mono')sat=0;if(mode==='high')contrast*=1.35;if(mode==='soft')contrast*=.78;const factor=contrast;for(let i=0;i<p.length;i+=4){let r=p[i],g=p[i+1],b=p[i+2];const gray=.299*r+.587*g+.114*b;if(mode==='mono'){r=g=b=gray}else{r=gray+(r-gray)*sat;g=gray+(g-gray)*sat;b=gray+(b-gray)*sat}if(mode==='warm'){r*=1.08;b*=.92}if(mode==='cool'){r*=.92;b*=1.08}r=((r-128)*factor+128)*bright;g=((g-128)*factor+128)*bright;b=((b-128)*factor+128)*bright;p[i]=Math.max(0,Math.min(255,r));p[i+1]=Math.max(0,Math.min(255,g));p[i+2]=Math.max(0,Math.min(255,b))}correctedCtx.putImageData(data,0,0)}
-function drawBoth(progress=1){renderScene(originalCtx,progress);renderScene(correctedCtx,progress);const d=correctedCtx.getImageData(0,0,displayWidth,displayHeight),p=d.data;for(let i=0;i<p.length;i+=4){const r=p[i];p[i]=p[i+2];p[i+2]=r}correctedCtx.putImageData(d,0,0);applyColorMode()}
-function fitBackground(){if(!backgroundLoaded)return;scale=1;rotation=0;offsetX=0;offsetY=0;drawBoth()}
-function refreshColorControls(){
-  $('brightnessVal').textContent=$('brightness').value+'%';
-  $('contrastVal').textContent=$('contrast').value+'%';
-  $('saturationVal').textContent=$('saturation').value+'%';
-}
-['brightness','contrast','saturation'].forEach(id=>$(id).addEventListener('input',()=>{refreshColorControls();drawBoth()}));
-$('displayMode').addEventListener('change',drawBoth);
-refreshColorControls();
-$('fileInput').addEventListener('change',()=>{const f=$('fileInput').files[0];if(!f)return;if(backgroundUrl)URL.revokeObjectURL(backgroundUrl);backgroundUrl=URL.createObjectURL(f);backgroundImage=new Image();backgroundImage.onload=()=>{backgroundLoaded=true;fitBackground();status('پس‌زمینه بارگذاری شد. حالا می‌توانی لایه‌ها را اضافه کنی.')} ;backgroundImage.onerror=()=>status('خواندن تصویر پس‌زمینه ناموفق بود.');backgroundImage.src=backgroundUrl});
-['frameX','frameY','frameW','frameH'].forEach(id=>$(id).addEventListener('change',normalizeFrame));
-$('zoomIn').onclick=()=>{scale=Math.min(20,scale*1.15);drawBoth()};$('zoomOut').onclick=()=>{scale=Math.max(.05,scale/1.15);drawBoth()};$('rotate').onclick=()=>{rotation=(rotation+90)%360;drawBoth()};$('center').onclick=()=>{offsetX=offsetY=0;drawBoth()};$('reset').onclick=()=>{fitBackground();$('frameX').value=0;$('frameY').value=0;$('frameW').value=displayWidth;$('frameH').value=displayHeight;normalizeFrame()};
-function refreshLayers(){const box=$('layerList');box.innerHTML='';if(!layers.length){box.innerHTML='<div class="small">هنوز المانی اضافه نشده است.</div>';return}layers.forEach((l,i)=>{const b=document.createElement('div');b.className='layerItem'+(l.id===selectedId?' active':'');const name=document.createElement('span');name.textContent=(i+1)+'. '+(l.name||l.kind);const vis=document.createElement('span');vis.className='small';vis.textContent=l.visible?'نمایان':'پنهان';b.append(name,vis);b.onclick=()=>selectLayer(l.id);box.appendChild(b)})}
-function selectLayer(id){selectedId=id;const l=selected();if(l){$('propText').value=l.kind==='image'?'(تصویر)':l.text;$('propFont').value=l.font||'Tahoma';$('propSize').value=l.size||28;$('propColor').value=l.color||'#ffffff';$('propX').value=Math.round(l.x);$('propY').value=Math.round(l.y);$('propW').value=l.w||80;$('propH').value=l.h||80;$('propWeight').value=l.weight||'normal';$('propAlign').value=l.align||'center';$('propShape').value=l.shape||'rect';$('propRadius').value=l.radius||14;$('propEffect').value=l.effect||'none';$('propEffectColor').value=l.effectColor||'#ffffff';$('propEffectAmount').value=l.effectAmount??8;$('propVisible').checked=l.visible;$('propBold').checked=(l.weight==='bold');$('animationType').value=l.anim||'fade';$('animationDuration').value=l.duration||1400}refreshLayers();drawBoth()}
-function addLayer(l){l.id=nextId++;l.visible=true;l.anim='fade';l.x=l.x??displayWidth/2;l.y=l.y??displayHeight/2;layers.push(l);selectLayer(l.id);status('المان به صحنه اضافه شد.')}
-$('addText').onclick=()=>{const t=$('newText').value.trim();if(!t){status('ابتدا متن را وارد کن.');return}addLayer({kind:'text',name:t.slice(0,18),text:t,font:'Tahoma',size:28,color:'#ffffff',weight:'normal',align:'center',maxWidth:displayWidth*.85})};
-$('addEmoji').onclick=()=>{const t=$('newEmoji').value.trim();if(!t)return;addLayer({kind:'text',name:'ایموجی '+t,text:t,font:'Arial',size:42,color:'#ffffff',weight:'normal',align:'center',maxWidth:displayWidth*.9})};
-let pendingOverlay=null, pendingOverlayUrl=null;$('overlayFile').addEventListener('change',()=>{const f=$('overlayFile').files[0];if(!f)return;if(pendingOverlayUrl)URL.revokeObjectURL(pendingOverlayUrl);pendingOverlayUrl=URL.createObjectURL(f);const im=new Image();im.onload=()=>{pendingOverlay=im;status('تصویر لایه آماده است؛ روی «افزودن تصویر» بزن.')} ;im.onerror=()=>status('فایل تصویر خوانده نشد.');im.src=pendingOverlayUrl});
-$('addImage').onclick=()=>{if(!pendingOverlay){status('ابتدا فایل تصویر را انتخاب کن.');return}addLayer({kind:'image',name:'تصویر '+(layers.length+1),img:pendingOverlay,w:Math.min(100,pendingOverlay.width),h:Math.min(100,pendingOverlay.height)})};
-$('applyProps').onclick=()=>{const l=selected();if(!l){status('ابتدا یک لایه انتخاب کن.');return}if(l.kind!=='image'){l.text=$('propText').value;l.font=$('propFont').value;l.size=Math.max(6,Math.min(180,num('propSize',28)));l.color=$('propColor').value;l.weight=$('propBold').checked?'bold':$('propWeight').value;l.align=$('propAlign').value}else{l.w=Math.max(1,num('propW',l.w));l.h=Math.max(1,num('propH',l.h));l.shape=$('propShape').value;l.radius=Math.max(0,Math.min(300,num('propRadius',14)))}l.effect=$('propEffect').value;l.effectColor=$('propEffectColor').value;l.effectAmount=Math.max(0,Math.min(40,num('propEffectAmount',8)));l.x=num('propX',l.x);l.y=num('propY',l.y);l.visible=$('propVisible').checked;refreshLayers();drawBoth();status('تنظیمات لایه اعمال شد.')};
-$('showLayer').onclick=()=>{const l=selected();if(l){l.visible=true;$('propVisible').checked=true;refreshLayers();drawBoth()}};$('hideLayer').onclick=()=>{const l=selected();if(l){l.visible=false;$('propVisible').checked=false;refreshLayers();drawBoth()}};function moveLayer(delta){const i=layers.findIndex(l=>l.id===selectedId),j=i+delta;if(i<0||j<0||j>=layers.length)return;const [item]=layers.splice(i,1);layers.splice(j,0,item);refreshLayers();drawBoth()}$('layerUp').onclick=()=>moveLayer(1);$('layerDown').onclick=()=>moveLayer(-1);$('deleteLayer').onclick=()=>{if(!selected())return;layers=layers.filter(l=>l.id!==selectedId);selectedId=null;refreshLayers();drawBoth();status('لایه حذف شد.')};
-$('fontFile').addEventListener('change',async()=>{const f=$('fontFile').files[0];if(!f)return;const family='UserFont'+Date.now(),url=URL.createObjectURL(f);try{const face=new FontFace(family,'url('+url+')');await face.load();document.fonts.add(face);customFontUrls.push(url);const op=document.createElement('option');op.value=family;op.textContent=family+' (اختصاصی)';$('propFont').appendChild(op);$('propFont').value=family;status('فونت اختصاصی در مرورگر بارگذاری شد.')}catch(e){URL.revokeObjectURL(url);status('بارگذاری فونت انجام نشد؛ فایل TTF یا OTF معتبر انتخاب کن.');console.error(e)}});
-$('applyAnim').onclick=()=>{const l=selected();if(!l){status('ابتدا یک لایه انتخاب کن.');return}l.anim=$('animationType').value;l.duration=Math.max(300,Math.min(10000,num('animationDuration',1400)));status('افکت برای لایه انتخاب‌شده ذخیره شد.')};
-function stopAnimation(){animationToken++;drawBoth(1)}
-function canvasPoint(canvas,event){
-  const r=canvas.getBoundingClientRect();
-  return {x:(event.clientX-r.left)*(displayWidth/Math.max(1,r.width)),y:(event.clientY-r.top)*(displayHeight/Math.max(1,r.height))};
-}
-function attachCanvasDrag(canvas){
-  canvas.addEventListener('pointerdown',event=>{
-    if(event.pointerType==='mouse'&&event.button!==0)return;
-    event.preventDefault();stopAnimation();
-    const p=canvasPoint(canvas,event),layer=selected();
-    dragging=true;dragInfo={pointerId:event.pointerId,canvas,lastX:p.x,lastY:p.y,mode:layer?'layer':'background',layerId:layer?layer.id:null};
-    try{canvas.setPointerCapture(event.pointerId)}catch(_e){}
-    status(layer?'در حال جابه‌جایی لایه انتخاب‌شده...':'در حال جابه‌جایی تصویر پس‌زمینه...');
-  });
-  canvas.addEventListener('pointermove',event=>{
-    if(!dragging||!dragInfo||dragInfo.pointerId!==event.pointerId)return;
-    const p=canvasPoint(canvas,event),dx=p.x-dragInfo.lastX,dy=p.y-dragInfo.lastY;
-    if(dragInfo.mode==='layer'){
-      const layer=layers.find(item=>item.id===dragInfo.layerId);if(!layer)return;
-      layer.x+=dx;layer.y+=dy;$('propX').value=Math.round(layer.x);$('propY').value=Math.round(layer.y);
-    }else{offsetX+=dx;offsetY+=dy;}
-    dragInfo.lastX=p.x;dragInfo.lastY=p.y;drawBoth();
-  });
-  const finish=event=>{
-    if(!dragInfo||dragInfo.pointerId!==event.pointerId)return;
-    dragging=false;dragInfo=null;
-    try{if(canvas.hasPointerCapture(event.pointerId))canvas.releasePointerCapture(event.pointerId)}catch(_e){}
-    status('موقعیت صحنه به‌روزرسانی شد.');
-  };
-  canvas.addEventListener('pointerup',finish);canvas.addEventListener('pointercancel',finish);canvas.addEventListener('lostpointercapture',()=>{dragging=false;dragInfo=null});
-}
-[originalCanvas,correctedCanvas].forEach(attachCanvasDrag);
-function layerPatchRect(l){let hw=50,hh=40;if(l.kind==='image'){hw=(l.w||80)*.95;hh=(l.h||80)*.95}else{const c=document.createElement('canvas').getContext('2d');c.font=(l.weight||'normal')+' '+(l.size||28)+'px "'+(l.font||'Tahoma')+'"';const lines=wrapText(c,l.text||'',l.maxWidth||displayWidth*.85);hw=Math.max(20,...lines.map(t=>c.measureText(t).width/2))+8;hh=Math.max(20,lines.length*(l.size||28)*.7)+8}const travelX=(l.anim==='left'||l.anim==='right')?displayWidth*.36:0,travelY=(l.anim==='top'||l.anim==='bottom')?displayHeight*.36:0,scaleMax=(l.anim==='zoomout'?1.85:(l.anim==='pop'?1.32:1.05));hw*=scaleMax;hh*=scaleMax;const x=Math.max(0,Math.floor(l.x-hw-travelX-3)),y=Math.max(0,Math.floor(l.y-hh-travelY-3)),right=Math.min(displayWidth,Math.ceil(l.x+hw+travelX+3)),bottom=Math.min(displayHeight,Math.ceil(l.y+hh+travelY+3));return{x,y,w:Math.max(1,right-x),h:Math.max(1,bottom-y)}}
-async function uploadFrame(){
-  if(!backgroundLoaded && layers.length===0) throw Error('ابتدا یک تصویر پس‌زمینه یا حداقل یک لایه اضافه کن.');
-  if(networkUploadBusy) throw Error('یک ارسال دیگر هنوز در حال انجام است؛ چند لحظه صبر کن.');
-  networkUploadBusy=true;
-  try{
-  drawBoth(1);
-  status('در حال ساخت تصویر نهایی JPEG...');
-  const blob=await new Promise(resolve=>correctedCanvas.toBlob(resolve,'image/jpeg',.90));
-  if(!blob) throw Error('ساخت فایل JPEG ناموفق بود.');
-  if(blob.size>512*1024) throw Error('حجم تصویر از سقف 512KB بیشتر است. کیفیت یا ابعاد تصویر را کاهش بده.');
-  const fd=new FormData();
-  fd.append('image',blob,'SCENE_EXPORT.jpg');
-  status('در حال ارسال تصویر به ESP32 و ذخیره روی کارت SD... ('+Math.round(blob.size/1024)+' KB)');
-    const response=await fetch('/image/upload',{method:'POST',body:fd,cache:'no-store'});
-    const message=await response.text();
-    if(!response.ok) throw Error(message||('HTTP '+response.status));
-    refreshStorageInfo();
-    return message;
-  }finally{networkUploadBusy=false;}
-}
-function refreshStorageInfo(){
-  fetch('/storage-info',{cache:'no-store'}).then(r=>r.json()).then(v=>{
-    const el=$('storageStatus');
-    if(!v.ready){el.textContent='کارت SD در دسترس نیست؛ ارسال مستقیم به TFT همچنان فعال است.';return;}
-    const mb=n=> (n/1048576).toFixed(2)+' MB';
-    el.textContent='کارت SD آماده است | فضای کل: '+mb(v.totalBytes)+' | استفاده‌شده: '+mb(v.usedBytes)+' | خالی: '+mb(v.freeBytes);
-  }).catch(()=>{$('storageStatus').textContent='خواندن وضعیت کارت SD ناموفق بود.'});
-}
-async function uploadPatch(rect){
-  if(networkUploadBusy)return false;
-  networkUploadBusy=true;
-  try{
-  const r={x:Math.max(0,Math.floor(rect.x)),y:Math.max(0,Math.floor(rect.y)),w:Math.min(displayWidth-Math.max(0,Math.floor(rect.x)),Math.max(1,Math.ceil(rect.w))),h:Math.min(displayHeight-Math.max(0,Math.floor(rect.y)),Math.max(1,Math.ceil(rect.h)))};
-  patchCanvas.width=r.w;patchCanvas.height=r.h;patchCtx.clearRect(0,0,r.w,r.h);patchCtx.drawImage(correctedCanvas,r.x,r.y,r.w,r.h,0,0,r.w,r.h);
-  const blob=await new Promise(resolve=>patchCanvas.toBlob(resolve,'image/jpeg',.84));
-  if(!blob)throw Error('ساخت فریم ناحیه‌ای ناموفق بود');
-  if(blob.size>512*1024)throw Error('حجم ناحیه متحرک از سقف 512KB بیشتر است؛ ابعاد لایه را کوچک‌تر کن');
-  const fd=new FormData();fd.append('image',blob,'DISPLAY_PATCH.jpg');
-    const res=await fetch('/image/patch?x='+r.x+'&y='+r.y,{method:'POST',body:fd,cache:'no-store'});
-    const txt=await res.text();if(!res.ok)throw Error(txt||'ارسال ناحیه ناموفق بود');return txt;
-  }finally{networkUploadBusy=false;}
-}
-function waitFrame(){return new Promise(resolve=>requestAnimationFrame(resolve))}
-async function previewAnimation(sendToTft=false){const l=selected();if(!l){status('ابتدا یک لایه انتخاب کن.');return}l.anim=$('animationType').value;l.duration=Math.max(300,Math.min(10000,num('animationDuration',1400)));const token=++animationToken,duration=l.duration,start=performance.now(),rect=layerPatchRect(l);let sent=0,last=0;status(sendToTft?'اجرای انیمیشن نرم با ارسال ناحیه‌ای...':'در حال پیش‌نمایش افکت...');try{while(token===animationToken){const now=performance.now(),p=Math.min(1,(now-start)/duration);drawBoth(p);if(sendToTft&&(now-last>=70||p===1)){if(networkUploadBusy){await waitFrame();continue}await uploadPatch(rect);last=performance.now();sent++;$('animStats').textContent='فریم‌های ناحیه‌ای ارسال‌شده: '+sent+' | محدوده: '+rect.w+'×'+rect.h}if(p>=1)break;await waitFrame()}if(token===animationToken){drawBoth(1);if(sendToTft)status('انیمیشن تمام شد؛ فقط ناحیه متحرک به‌روزرسانی شد.');else status('پیش‌نمایش افکت تمام شد.')}}catch(e){if(token===animationToken){animationToken++;status('خطای ارسال انیمیشن: '+e.message)}}}
-$('previewAnim').onclick=()=>previewAnimation(false);$('playTft').onclick=()=>previewAnimation(true);$('stopAnim').onclick=stopAnimation;
-$('sendCurrent').onclick=async()=>{try{stopAnimation();status('در حال ارسال صحنه به TFT...');const t=await uploadFrame();status(t)}catch(e){status('خطا در ارسال: '+e.message)}};
-loadDisplayInfo();refreshStorageInfo();drawBoth();
-</script>
-</body>
-</html>
-)rawliteral";
-
-// ============================================================
-// WEB: MAIN PAGE
-// ============================================================
-
-void handleEditorPage()
-{
-  webServer.send(200, "text/html; charset=utf-8", MAIN_PAGE);
-}
-
-const char HUB_PAGE[] PROGMEM = R"hubhtml(
-<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0b1220"><title>ESP32 Control Center</title><style>
-:root{color-scheme:dark;--bg:#0b1220;--panel:#111c30;--line:#263650;--muted:#9aabc4;--accent:#65d6b2;--blue:#77a9ff}*{box-sizing:border-box}body{margin:0;background:radial-gradient(1000px 500px at 85% -10%,#1d3556 0,transparent 65%),var(--bg);color:#edf4ff;font:15px Tahoma,Arial,sans-serif}.top{padding:18px clamp(14px,3vw,32px) 12px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.brand{font-size:clamp(18px,3vw,25px);font-weight:800}.sub{color:var(--muted);font-size:12px;margin-top:5px}.tabs{display:flex;gap:8px;padding:0 clamp(14px,3vw,32px) 14px}.tab{border:1px solid var(--line);background:var(--panel);color:#cbd8ea;padding:11px 18px;border-radius:12px;font:inherit;cursor:pointer}.tab.active{background:linear-gradient(135deg,#1d735f,#205f86);border-color:#53c9a7;color:white;box-shadow:0 8px 26px #0005}.frame{height:calc(100dvh - 112px);min-height:520px;padding:0 clamp(8px,1.5vw,20px) 12px}.frame iframe{width:100%;height:100%;border:1px solid var(--line);border-radius:16px;background:#0b1220;display:none}.frame iframe.visible{display:block}.status{font-size:11px;color:var(--muted);padding:0 20px 10px}@media(max-width:600px){.top{padding-top:12px}.tabs{padding-bottom:10px}.tab{flex:1;padding:10px 6px}.frame{height:calc(100dvh - 105px);min-height:460px;padding:0 6px 8px}.frame iframe{border-radius:12px}}
-</style></head><body><header class="top"><div><div class="brand">ESP32 · مرکز کنترل یکپارچه</div><div class="sub">ویرایشگر نمایشگر، پخش موسیقی و مدیریت کارت حافظه</div></div><div class="sub">دسترسی محلی · بدون اینترنت</div></header><nav class="tabs"><button class="tab active" data-page="editor">۱ · ویرایشگر نمایشگر</button><button class="tab" data-page="music">۲ · مرکز موسیقی</button></nav><main class="frame"><iframe id="editorFrame" class="visible" src="/editor" title="ویرایشگر نمایشگر"></iframe><iframe id="musicFrame" title="مرکز موسیقی" data-src="/music"></iframe></main><div class="status">برای عملکرد پایدار، هنگام پخش موسیقی از ارسال انیمیشن‌های سنگین یا آپلود هم‌زمان فایل بزرگ خودداری کنید.</div><script>
-const editorFrame=document.getElementById('editorFrame'),musicFrame=document.getElementById('musicFrame'),tabs=[...document.querySelectorAll('.tab')];function show(p){if(p==='music'&&!musicFrame.src.endsWith('/music'))musicFrame.src=musicFrame.dataset.src;editorFrame.classList.toggle('visible',p==='editor');musicFrame.classList.toggle('visible',p==='music');tabs.forEach(b=>b.classList.toggle('active',b.dataset.page===p));history.replaceState(null,'','#'+p)}tabs.forEach(b=>b.addEventListener('click',()=>show(b.dataset.page)));if(location.hash==='#music')show('music');
-</script></body></html>)hubhtml";
-void handleHubRoot(){webServer.send_P(200,"text/html; charset=utf-8",HUB_PAGE);}
-
-void handleDisplayInfo()
-{
-  String json = "{\"width\":" + String(tft.width()) +
-                ",\"height\":" + String(tft.height()) + "}";
-  webServer.send(200, "application/json", json);
-}
-
-// ============================================================
-// WEB: STORAGE STATUS
-// ============================================================
-void handleStorageInfo()
-{
-  if (!sdReady)
-  {
-    webServer.send(200, "application/json", "{\"ready\":false,\"message\":\"SD card unavailable\"}");
-    return;
-  }
-
-  uint64_t total = SD.cardSize();
-  uint64_t used = SD.usedBytes();
-  String json = "{\"ready\":true,\"totalBytes\":" + String((double)total, 0) +
-                ",\"usedBytes\":" + String((double)used, 0) +
-                ",\"freeBytes\":" + String((double)(total > used ? total-used : 0), 0) + "}";
-  webServer.send(200, "application/json", json);
-}
-
-// ============================================================
-// WEB: IMAGE UPLOAD
-// ============================================================
-
-int uploadResponseCode = 500;
-String uploadResponseMessage = "UPLOAD NOT COMPLETED";
-
-void processImageUpload(bool partial)
-{
-  HTTPUpload& upload =
-    webServer.upload();
-
-  // ----------------------------------------------------------
-  // Upload started
-  // ----------------------------------------------------------
-
-  if (
-    upload.status ==
-    UPLOAD_FILE_START
-  )
-  {
-    Serial.println(
-      "[WEB] Upload started"
-    );
-
-    freeJpegBuffer();
-    uploadBufferError = false;
-    sdWriteError = false;
-    savedAssetPath = "";
-    uploadResponseCode = 500;
-    uploadResponseMessage = "UPLOAD NOT COMPLETED";
-
-    if (!partial && sdReady)
-    {
-      savedAssetPath = createAssetFilename();
-      uploadFile = SD.open(savedAssetPath, FILE_WRITE);
-      if (!uploadFile)
-      {
-        sdWriteError = true;
-        Serial.println("[SD] Could not open asset file for writing.");
-      }
-      else
-      {
-        Serial.print("[SD] Saving incoming image: ");
-        Serial.println(savedAssetPath);
-      }
-    }
-
-    bool ok =
-      reserveJpegBuffer(
-        upload.totalSize
-      );
-
-    if (!ok)
-    {
-      uploadBufferError = true;
-      Serial.println(
-        "[WEB] Initial buffer allocation failed"
-      );
-    }
-
-    return;
-  }
-
-  // ----------------------------------------------------------
-  // Upload data
-  // ----------------------------------------------------------
-
-  if (
-    upload.status ==
-    UPLOAD_FILE_WRITE
-  )
-  {
-    if (uploadBufferError) return;
-
-    size_t required =
-      jpgSize +
-      upload.currentSize;
-
-    if (
-      required >
-      MAX_JPEG_SIZE
-    )
-    {
-      Serial.println(
-        "[WEB] JPEG too large"
-      );
-      uploadBufferError = true;
-      return;
-    }
-
-    if (
-      !reserveJpegBuffer(
-        required
-      )
-    )
-    {
-      Serial.println(
-        "[WEB] RAM allocation failed"
-      );
-      uploadBufferError = true;
-      return;
-    }
-
-    if (!partial && sdReady && uploadFile)
-    {
-      size_t written = uploadFile.write(upload.buf, upload.currentSize);
-      if (written != upload.currentSize)
-      {
-        sdWriteError = true;
-        Serial.println("[SD] Write error while saving image.");
-      }
-    }
-
-    memcpy(
-      jpgBuffer + jpgSize,
-      upload.buf,
-      upload.currentSize
-    );
-
-    jpgSize +=
-      upload.currentSize;
-
-    return;
-  }
-
-  // ----------------------------------------------------------
-  // Upload finished
-  // ----------------------------------------------------------
-
-  if (
-    upload.status ==
-    UPLOAD_FILE_END
-  )
-  {
-    if (uploadFile)
-    {
-      uploadFile.flush();
-      uploadFile.close();
-    }
-
-    Serial.print(
-      "[WEB] Upload complete: "
-    );
-
-    Serial.print(
-      jpgSize
-    );
-
-    Serial.println(
-      " bytes"
-    );
-
-    if (uploadBufferError || jpgBuffer == nullptr || jpgSize == 0)
-    {
-      uploadResponseCode = 500;
-      uploadResponseMessage = "UPLOAD ERROR: not enough free ESP32 RAM; reduce image dimensions or JPEG quality";
-      if (sdReady && savedAssetPath.length() && SD.exists(savedAssetPath)) SD.remove(savedAssetPath);
-      freeJpegBuffer();
-      return;
-    }
-
-    bool result = partial ? drawRamJpegAt((int16_t)webServer.arg("x").toInt(), (int16_t)webServer.arg("y").toInt()) : drawRamJpeg();
-
-    if (result)
-    {
-      String message = partial ? "PARTIAL REGION UPDATED" : "IMAGE DISPLAYED ON TFT";
-      if (!partial)
-      {
-        if (sdReady && !sdWriteError && savedAssetPath.length())
-          message += " | SAVED TO SD: " + savedAssetPath;
-        else if (!sdReady)
-          message += " | SD NOT READY: image was displayed but not saved";
-        else
-        {
-          message += " | SD SAVE ERROR: image was displayed but could not be saved";
-          if (savedAssetPath.length() && SD.exists(savedAssetPath)) SD.remove(savedAssetPath);
-        }
-      }
-      uploadResponseCode = 200;
-      uploadResponseMessage = message;
-    }
-    else
-    {
-      if (!partial && sdReady && savedAssetPath.length() && SD.exists(savedAssetPath)) SD.remove(savedAssetPath);
-      uploadResponseCode = 500;
-      uploadResponseMessage = "IMAGE DECODE/DISPLAY ERROR";
-    }
-
-    return;
-  }
-
-  // ----------------------------------------------------------
-  // Upload aborted
-  // ----------------------------------------------------------
-
-  if (
-    upload.status ==
-    UPLOAD_FILE_ABORTED
-  )
-  {
-    Serial.println(
-      "[WEB] Upload aborted"
-    );
-
-    if (uploadFile) uploadFile.close();
-    if (sdReady && savedAssetPath.length() && SD.exists(savedAssetPath)) SD.remove(savedAssetPath);
-    freeJpegBuffer();
-    uploadResponseCode = 400;
-    uploadResponseMessage = "UPLOAD ABORTED";
-
-    return;
-  }
-}
-
-void handleImageUpload() { processImageUpload(false); }
-void handlePatchUpload() { processImageUpload(true); }
-void handleImageUploadDone() { webServer.send(uploadResponseCode, "text/plain", uploadResponseMessage); }
-void handlePatchUploadDone() { webServer.send(uploadResponseCode, "text/plain", uploadResponseMessage); }
+void handleFolderLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleFolder();if(sdMutex)xSemaphoreGive(sdMutex);}
+void handleDeleteLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleDelete();if(sdMutex)xSemaphoreGive(sdMutex);}
+
+void handleAlarmAddLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleAlarmAdd();if(sdMutex)xSemaphoreGive(sdMutex);}
+void handleAlarmDeleteLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleAlarmDelete();if(sdMutex)xSemaphoreGive(sdMutex);}
+void handleAlarmToggleLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleAlarmToggle();if(sdMutex)xSemaphoreGive(sdMutex);}
+void handleRelayNamesPostLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleRelayNamesPost();if(sdMutex)xSemaphoreGive(sdMutex);}
+void handleDownloadLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleDownload();if(sdMutex)xSemaphoreGive(sdMutex);}
+void handleRenameLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleRename();if(sdMutex)xSemaphoreGive(sdMutex);}
+void handleCopyLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleCopy();if(sdMutex)xSemaphoreGive(sdMutex);}
+void handleMoveLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleMove();if(sdMutex)xSemaphoreGive(sdMutex);}
+void handleMakeFolderLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleMakeFolder();if(sdMutex)xSemaphoreGive(sdMutex);}
+void handleRemoveFolderLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleRemoveFolder();if(sdMutex)xSemaphoreGive(sdMutex);}
+void handleSeekLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleSeek();if(sdMutex)xSemaphoreGive(sdMutex);}
 
 // ============================================================
 // WEB SERVER SETUP
@@ -2826,37 +2425,8 @@ void handlePatchUploadDone() { webServer.send(uploadResponseCode, "text/plain", 
 
 void setupWebServer()
 {
-  webServer.on("/", HTTP_GET, handleHubRoot);
-  webServer.on("/editor", HTTP_GET, handleEditorPage);
-
-  webServer.on(
-    "/display-info",
-    HTTP_GET,
-    handleDisplayInfo
-  );
-
-  webServer.on(
-    "/storage-info",
-    HTTP_GET,
-    handleStorageInfo
-  );
-
-  webServer.on(
-    "/image/patch",
-    HTTP_POST,
-    handlePatchUploadDone,
-    handlePatchUpload
-  );
-
-  webServer.on(
-    "/image/upload",
-    HTTP_POST,
-    handleImageUploadDone,
-    handleImageUpload
-  );
-
-
-  // Music player routes share the same HTTP server and AP as the editor.
+  // Fast routes stay completely outside the SD mutex.
+  webServer.on("/", HTTP_GET, handleMusicRoot);
   webServer.on("/music", HTTP_GET, handleMusicRoot);
   webServer.on("/play", HTTP_GET, handlePlay);
   webServer.on("/pause", HTTP_GET, handlePause);
@@ -2864,28 +2434,34 @@ void setupWebServer()
   webServer.on("/next", HTTP_GET, handleNext);
   webServer.on("/prev", HTTP_GET, handlePrevious);
   webServer.on("/playfile", HTTP_GET, handlePlayFile);
-  webServer.on("/folder", HTTP_GET, handleFolder);
   webServer.on("/mode", HTTP_GET, handleMode);
   webServer.on("/volume", HTTP_GET, handleVolume);
-  webServer.on("/delete", HTTP_GET, handleDelete);
-  webServer.on("/upload", HTTP_POST, handleUploadDone, handleUpload);
   webServer.on("/eq", HTTP_GET, handleEQ);
-  webServer.on("/seek", HTTP_GET, handleSeek);
   webServer.on("/api/status", HTTP_GET, handleApiStatus);
-  webServer.on("/api/list", HTTP_GET, handleApiList);
   webServer.on("/api/time", HTTP_GET, handleApiTime);
   webServer.on("/api/alarms", HTTP_GET, handleApiAlarms);
+  webServer.on("/api/relay-names", HTTP_GET, handleApiRelayNames);
   webServer.on("/api/mp3", HTTP_GET, handleApiMp3);
-  webServer.on("/download", HTTP_GET, handleDownload);
-  webServer.on("/rename", HTTP_GET, handleRename);
-  webServer.on("/copy", HTTP_GET, handleCopy);
-  webServer.on("/move", HTTP_GET, handleMove);
-  webServer.on("/mkdir", HTTP_GET, handleMakeFolder);
-  webServer.on("/rmdir", HTTP_GET, handleRemoveFolder);
   webServer.on("/clock", HTTP_POST, handleClockPost);
-  webServer.on("/alarm/add", HTTP_POST, handleAlarmAdd);
-  webServer.on("/alarm/delete", HTTP_POST, handleAlarmDelete);
-  webServer.on("/alarm/toggle", HTTP_POST, handleAlarmToggle);
+
+  // SD-backed routes take the mutex only for the duration of their handler.
+  webServer.on("/folder", HTTP_GET, handleFolderLocked);
+  webServer.on("/delete", HTTP_GET, handleDeleteLocked);
+  webServer.on("/upload", HTTP_POST, handleUploadChunkDone, handleUploadChunk);
+  webServer.on("/upload-finish", HTTP_POST, handleUploadFinish);
+  webServer.on("/upload-cancel", HTTP_POST, handleUploadCancel);
+  webServer.on("/seek", HTTP_GET, handleSeekLocked);
+  webServer.on("/api/list", HTTP_GET, handleApiList);
+  webServer.on("/relay/names", HTTP_POST, handleRelayNamesPostLocked);
+  webServer.on("/download", HTTP_GET, handleDownloadLocked);
+  webServer.on("/rename", HTTP_GET, handleRenameLocked);
+  webServer.on("/copy", HTTP_GET, handleCopyLocked);
+  webServer.on("/move", HTTP_GET, handleMoveLocked);
+  webServer.on("/mkdir", HTTP_GET, handleMakeFolderLocked);
+  webServer.on("/rmdir", HTTP_GET, handleRemoveFolderLocked);
+  webServer.on("/alarm/add", HTTP_POST, handleAlarmAddLocked);
+  webServer.on("/alarm/delete", HTTP_POST, handleAlarmDeleteLocked);
+  webServer.on("/alarm/toggle", HTTP_POST, handleAlarmToggleLocked);
   webServer.onNotFound(handleNotFound);
 
   webServer.begin();
@@ -2902,6 +2478,8 @@ uint32_t musicUiLastDraw = 0;
 uint32_t joyButtonDownAt = 0;
 bool joyButtonHandled = false;
 uint32_t lastRtcRefresh = 0;
+bool musicUiRedrawPending = false;
+bool musicUiHomePending = false;
 
 void drawMusicTftScreen(bool force=false) {
   if (!musicUiVisible) return;
@@ -2947,10 +2525,32 @@ void drawMusicTftScreen(bool force=false) {
   tft.setCursor(8,tft.height()-12); tft.setTextColor(TFT_ORANGE,TFT_BLACK); tft.print("HOLD SWITCH: EXIT MUSIC MENU");
 }
 
-void restoreTftEditorImage(){
+void closeMusicTftMenu(){
   musicUiVisible=false;
-  if(jpgBuffer && jpgSize) { if(!drawRamJpeg()) { tft.fillScreen(TFT_BLACK); } }
-  else tft.fillScreen(TFT_BLACK);
+  musicUiHomePending=true;
+  musicUiRedrawPending=false;
+}
+
+void serviceTftUi()
+{
+  // عملیات SPI نمایشگر بیرون از قفل SD اجرا می‌شود تا decoder منتظر رسم TFT نماند.
+  if (musicUiHomePending)
+  {
+    musicUiHomePending=false;
+    tft.fillScreen(TFT_BLACK);
+    tft.setTextColor(TFT_WHITE,TFT_BLACK);
+    tft.setTextDatum(MC_DATUM);
+    tft.drawString("PADHANIS AUDIO",tft.width()/2,tft.height()/2,2);
+    tft.setTextDatum(TL_DATUM);
+    return;
+  }
+  if (musicUiRedrawPending)
+  {
+    musicUiRedrawPending=false;
+    drawMusicTftScreen(true);
+    return;
+  }
+  if (musicUiVisible) drawMusicTftScreen(false);
 }
 
 void initializeAudioSubsystem(){
@@ -2969,15 +2569,19 @@ void initializeAudioSubsystem(){
   Serial.printf("[JOY] Calibrated X=%d Y=%d\n",joyCenterX,joyCenterY);
 #endif
   currentFolder="/";
-  if(sdReady) buildPlaylist();
+  if(sdReady)
+  {
+    buildPlaylist();
+    rebuildMp3PathsCache();
+  }
   if(playlistCount>0) currentIndex=0;
   Serial.printf("[AUDIO] I2S pins BCLK=%d LRC=%d DOUT=%d | %d MP3 files\n",I2S_BCLK,I2S_LRC,I2S_DOUT,playlistCount);
 }
 
-void togglePlayPause(){
-  if(playing && mp3){ if(audioOutput)audioOutput->stop(); paused=true;playing=false;Serial.println("[JOY] PAUSE"); }
-  else if(paused){ if(audioOutput && audioOutput->begin()){paused=false;playing=true;Serial.println("[JOY] RESUME");} }
-  else if(currentIndex>=0 && currentIndex<playlistCount){ playCurrent(); }
+void togglePlayPause()
+{
+  AudioCommand c={}; c.type=AC_TOGGLE;
+  if(!queueAudioCommand(c)) Serial.println("[JOY] Audio command queue full");
 }
 
 void processJoystick(){
@@ -2996,10 +2600,10 @@ void processJoystick(){
       else if(dir==3 && playlistCount>0)musicUiSelection=(musicUiSelection+1)%playlistCount;
       else if(dir==-1){requestedVolumeGain=constrain(volumeGain-0.05f,0.0f,3.0f);volumeChangePending=true;}
       else if(dir==1){requestedVolumeGain=constrain(volumeGain+0.05f,0.0f,3.0f);volumeChangePending=true;}
-      drawMusicTftScreen(true);
+      musicUiRedrawPending=true;
     }else{
-      if(dir==2 && playlistCount>0){currentIndex=(currentIndex-1+playlistCount)%playlistCount;playCurrent();}
-      else if(dir==3 && playlistCount>0){currentIndex=(currentIndex+1)%playlistCount;playCurrent();}
+      if(dir==2 && playlistCount>0){AudioCommand c={};c.type=AC_PREVIOUS;queueAudioCommand(c);}
+      else if(dir==3 && playlistCount>0){AudioCommand c={};c.type=AC_NEXT;queueAudioCommand(c);}
       else if(dir==-1){requestedVolumeGain=constrain(volumeGain-0.05f,0.0f,3.0f);volumeChangePending=true;}
       else if(dir==1){requestedVolumeGain=constrain(volumeGain+0.05f,0.0f,3.0f);volumeChangePending=true;}
     }
@@ -3007,23 +2611,78 @@ void processJoystick(){
   }} else if(!dir){joyCandidateDirection=0;joyCandidateSinceMs=0;}
   bool swDown=digitalRead(JOY_SW_PIN)==LOW;
   if(swDown&&!joySwitchWasDown){joyButtonDownAt=now;joyButtonHandled=false;}
-  if(swDown&&!joyButtonHandled&&now-joyButtonDownAt>=850){joyButtonHandled=true; if(musicUiVisible){restoreTftEditorImage();Serial.println("[JOY] Music menu closed");}else{musicUiVisible=true;if(currentIndex<0&&playlistCount>0)currentIndex=0;musicUiSelection=max(0,currentIndex);drawMusicTftScreen(true);Serial.println("[JOY] Music menu opened");}}
+  if(swDown&&!joyButtonHandled&&now-joyButtonDownAt>=850){joyButtonHandled=true; if(musicUiVisible){closeMusicTftMenu();Serial.println("[JOY] Music menu closed");}else{musicUiVisible=true;if(currentIndex<0&&playlistCount>0)currentIndex=0;musicUiSelection=max(0,currentIndex);musicUiRedrawPending=true;Serial.println("[JOY] Music menu opened");}}
   if(!swDown&&joySwitchWasDown&&!joyButtonHandled&&now-joyButtonDownAt>35){
     if(musicUiVisible && musicUiSelection>=0 && musicUiSelection<playlistCount){
-      if(currentIndex!=musicUiSelection || currentTrack!=playlist[musicUiSelection]){currentIndex=musicUiSelection;playCurrent();}
+      if(currentIndex!=musicUiSelection || currentTrack!=playlist[musicUiSelection]){AudioCommand c={};c.type=AC_PLAY_INDEX;c.value=musicUiSelection;queueAudioCommand(c);}
       else togglePlayPause();
-      drawMusicTftScreen(true);
+      musicUiRedrawPending=true;
     } else togglePlayPause();
   }
   joySwitchWasDown=swDown;
-  if(musicUiVisible)drawMusicTftScreen(false);
 #endif
 }
 
-void serviceAudio(){
+void processAudioCommands()
+{
+  if(!audioCommandQueue) return;
+  AudioCommand c;
+  uint8_t processed=0;
+  while(processed<8 && xQueueReceive(audioCommandQueue,&c,0)==pdTRUE)
+  {
+    // فرمان‌های عادی صوتی هنگام آپلود هم مجازند؛ قفل SD دسترسی
+    // decoder و نوشتن هر قطعه آپلود را به‌صورت ایمن نوبتی می‌کند.
+    if(uploadActive && c.type==AC_ALARM)
+    {
+      if(c.acknowledge && audioCommandAck)xSemaphoreGive(audioCommandAck);
+      ++processed;
+      continue;
+    }
+    switch(c.type)
+    {
+      case AC_PLAY:
+        if(paused){if(audioOutput&&audioOutput->begin()){paused=false;playing=true;}}
+        else if(!playing) playCurrent();
+        break;
+      case AC_PAUSE:
+        if(playing&&mp3){if(audioOutput)audioOutput->stop();paused=true;playing=false;}
+        break;
+      case AC_STOP: stopAudio(); break;
+      case AC_NEXT: nextTrack(); break;
+      case AC_PREVIOUS: previousTrack(); break;
+      case AC_PLAY_INDEX:
+        if(c.value>=0&&c.value<playlistCount){currentIndex=c.value;playCurrent();}
+        break;
+      case AC_SEEK:
+        if(c.path[0]) startTrack(String(c.path),c.bytePosition);
+        break;
+      case AC_TOGGLE:
+        if(playing&&mp3){if(audioOutput)audioOutput->stop();paused=true;playing=false;}
+        else if(paused){if(audioOutput&&audioOutput->begin()){paused=false;playing=true;}}
+        else if(currentIndex>=0&&currentIndex<playlistCount)playCurrent();
+        break;
+      case AC_ALARM:
+        if(uploadActive || !safePath(String(c.path)) || !isMP3(String(c.path)) || !SD.exists(String(c.path))) break;
+        volumeBeforeAlarm=volumeGain;volumeGain=c.gain;alarmPlaybackPath=String(c.path);
+        alarmRepeatsRemaining=c.repeats;activeAlarmId=(uint32_t)c.value;alarmPlaybackActive=true;
+        Serial.printf("[ALARM] Firing id=%lu repeat=%u gain=%.2f\n",(unsigned long)activeAlarmId,(unsigned)alarmRepeatsRemaining,volumeGain);
+        if(!startTrack(alarmPlaybackPath)){alarmPlaybackActive=false;alarmRepeatsRemaining=0;activeAlarmId=0;volumeGain=volumeBeforeAlarm;}
+        break;
+    }
+    if(c.acknowledge && audioCommandAck)xSemaphoreGive(audioCommandAck);
+    ++processed;
+  }
+}
+
+void serviceAudio()
+{
+  // Keep a failed SD-lock attempt short: the dedicated audio task retries
+  // on its next 1 ms cycle instead of pausing decoder service for 40 ms.
+  if(sdMutex && xSemaphoreTake(sdMutex,pdMS_TO_TICKS(2))!=pdTRUE) return;
+  processAudioCommands();
   if(volumeChangePending){volumeGain=requestedVolumeGain;if(audioOutput)audioOutput->SetGain(volumeGain);volumeChangePending=false;}
   if(eqChangePending){eqBass=requestedBass;eqMid=requestedMid;eqTreble=requestedTreble;if(audioOutput)audioOutput->SetEQ(eqBass,eqMid,eqTreble);eqChangePending=false;saveEQSettings();}
-  if(!uploadActive&&playing&&!paused&&mp3){
+  if(playing&&!paused&&mp3){
     if(!mp3->isRunning()){
       Serial.println("[AUDIO] Decoder stopped unexpectedly");
       if(!audioRecoveryUsed&&currentTrack.length()&&SD.exists(currentTrack)){
@@ -3033,10 +2692,60 @@ void serviceAudio(){
       }else stopAudio(true);
     }else if(!mp3->loop()){audioRecoveryUsed=false;trackFinished();}
   }
-  checkAlarms();
-  if(rtcAvailable&&millis()-lastRtcRefresh>60000){lastRtcRefresh=millis();DateTime rt=rtc.now();setSystemClockFromDateTime(rt);clockValid=true;}
+  if(sdMutex)xSemaphoreGive(sdMutex);
 }
 
+
+// وب‌سرور در Task مستقل اجرا می‌شود تا پردازش درخواست‌های HTTP
+// از حلقه کنترل جوی‌استیک و زمان‌بندی جدا بماند.
+void webTask(void* parameter)
+{
+  (void)parameter;
+  for(;;)
+  {
+    webServer.handleClient();
+    vTaskDelay(pdMS_TO_TICKS(1));
+  }
+}
+
+void controlTask(void* parameter)
+{
+  for(;;)
+  {
+    // فقط در صورت شکست ساخت Web Task، وب‌سرور موقتاً از این Task سرویس می‌گیرد.
+    if(!webTaskHandle) webServer.handleClient();
+
+    // منطق جوی‌استیک به playlist دسترسی دارد؛ فقط بخش کوتاه پردازش
+    // زیر قفل است. رسم TFT بعد از آزاد شدن قفل انجام می‌شود.
+    if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);
+    processJoystick();
+    checkAlarms();
+    if(sdMutex)xSemaphoreGive(sdMutex);
+    serviceTftUi();
+
+    if(rtcAvailable&&millis()-lastRtcRefresh>60000)
+    {
+      lastRtcRefresh=millis();
+      DateTime rt=rtc.now();
+      setSystemClockFromDateTime(rt);
+      clockValid=true;
+    }
+    vTaskDelay(pdMS_TO_TICKS(1));
+  }
+}
+
+// Dedicated high-priority decoder task on Core 1. The Arduino loop task no
+// longer shares decoder time with other loop work; all MP3/I2S servicing stays
+// in this single owner task.
+void audioTask(void* parameter)
+{
+  (void)parameter;
+  for(;;)
+  {
+    serviceAudio();
+    vTaskDelay(pdMS_TO_TICKS(1));
+  }
+}
 
 // ============================================================
 // SETUP
@@ -3059,15 +2768,15 @@ void setup()
   );
 
   Serial.println(
-    " ESP32 TFT DISPLAY EDITOR V4 - SD ASSET STORAGE"
+    " PADHANIS AUDIO CONTROLLER"
   );
 
   Serial.println(
-    " SD ASSET STORAGE ENABLED"
+    " LOCAL AUDIO AND RELAY CONTROL"
   );
 
   Serial.println(
-    " R <-> B CORRECTION IN WEB"
+    " RTC SCHEDULER ENABLED"
   );
 
   Serial.println(
@@ -3086,6 +2795,18 @@ void setup()
 
   setupStorage();
   initializeAudioSubsystem();
+  alarmMutex=xSemaphoreCreateMutex();
+  audioCommandQueue=xQueueCreate(12,sizeof(AudioCommand));
+  audioCommandAck=xSemaphoreCreateBinary();
+  sdMutex=xSemaphoreCreateMutex();
+  if(!audioCommandQueue||!audioCommandAck||!sdMutex) Serial.println("[RTOS] ERROR: audio queue/SD mutex allocation failed");
+  RelayWire.begin(RELAY_SDA_PIN,RELAY_SCL_PIN,100000);
+  RelayWire.beginTransmission(RELAY_PCF_ADDRESS);
+  RelayWire.write((uint8_t)0xFF);
+  if(RelayWire.endTransmission()==0){lastRelayOutput=0xFF;relayOutputKnown=true;}
+  else Serial.println("[RELAY] PCF8574 not detected at 0x20");
+  if(sdReady) loadRelayNames();
+  if(alarmMutex) xTaskCreatePinnedToCore(relaySchedulerTask,"relayScheduler",4096,nullptr,2,&relayTaskHandle,0);
 
   // ----------------------------------------------------------
   // WiFi Access Point
@@ -3132,10 +2853,21 @@ void setup()
   setupWebServer();
 
   Serial.println();
+  Serial.println("[READY] Web task: Core 0 | Control task: Core 0 | High-priority audio task: Core 1");
+  if(audioCommandQueue&&audioCommandAck&&sdMutex)
+  {
+    BaseType_t audioOk=xTaskCreatePinnedToCore(audioTask,"audioTask",8192,nullptr,4,&audioTaskHandle,1);
+    if(audioOk!=pdPASS){audioTaskHandle=nullptr;Serial.println("[RTOS] ERROR: audio task creation failed; loop fallback will be used");}
 
-  Serial.println(
-    "[READY] Connect to WiFi:"
-  );
+    // وب‌سرور اول ساخته می‌شود؛ در صورت شکست، controlTask مسیر جایگزین دارد.
+    BaseType_t webOk=xTaskCreatePinnedToCore(webTask,"webTask",8192,nullptr,1,&webTaskHandle,0);
+    if(webOk!=pdPASS){webTaskHandle=nullptr;Serial.println("[RTOS] ERROR: web task creation failed; control task fallback enabled");}
+
+    BaseType_t controlOk=xTaskCreatePinnedToCore(controlTask,"controlTask",8192,nullptr,2,&controlTaskHandle,0);
+    if(controlOk!=pdPASS)Serial.println("[RTOS] ERROR: control task creation failed");
+  }
+
+  Serial.println("[READY] Connect to WiFi:");
 
   Serial.println(
     AP_SSID
@@ -3154,10 +2886,7 @@ void setup()
 
 void loop()
 {
-  serviceAudio();
-  webServer.handleClient();
-  processJoystick();
-  serviceAudio();
-  // Keep the decoder responsive; yield only briefly for Wi-Fi/RTOS tasks.
-  delay(0);
+  // Fallback only if the dedicated audio task could not be created.
+  if(!audioTaskHandle) serviceAudio();
+  delay(1);
 }
