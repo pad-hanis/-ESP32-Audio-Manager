@@ -4139,7 +4139,7 @@ void processJoystick(){
     int dir=0;
     const bool cand[4]={
       directionEnabled[0]&&y<=(int)trigger[0],
-      false,
+      directionEnabled[1]&&y>=(int)trigger[1],
       false,
       x>=(int)trigger[3]
     };
@@ -4148,12 +4148,13 @@ void processJoystick(){
       const int delta=(k<2?ay:ax);
       if(delta>bestDelta){best=k;bestDelta=delta;}
     }
-    if(best==0)dir=2;else if(best==3)dir=3;
+    if(best==0)dir=2;else if(best==1)dir=-1;else if(best==3)dir=3;
 
     bool neutral=false;
-    const bool anyDirectionActive=cand[0]||cand[3];
-    if(joyLastDirection==2)neutral=(y>=(int)release[0])&&!cand[3];
-    else if(joyLastDirection==3)neutral=(x<=(int)release[3])&&!cand[0];
+    const bool anyDirectionActive=cand[0]||cand[1]||cand[3];
+    if(joyLastDirection==2)neutral=(y>=(int)release[0])&&!cand[1]&&!cand[3];
+    else if(joyLastDirection==3)neutral=(x<=(int)release[3])&&!cand[0]&&!cand[1];
+    else if(joyLastDirection==-1)neutral=(y<=(int)release[1])&&!cand[0]&&!cand[3];
     else neutral=!anyDirectionActive&&(ax<=JOY_DEADZONE_X&&ay<=JOY_DEADZONE_Y);
 
     if(neutral){
@@ -4198,7 +4199,7 @@ void processJoystick(){
       joyCandidateDirection=0;joyCandidateSinceMs=0;
     }
 
-    if(physicalMenuPage==MENU_CLOSED&&!relayTftPage&&joyLastDirection&&dir==joyLastDirection){
+    if(physicalMenuPage==MENU_CLOSED&&!relayTftPage&&(joyLastDirection==2||joyLastDirection==3)&&dir==joyLastDirection){
       const int gi=joyLastDirection==2?0:1;
       const uint8_t action=actionMap[gi];
       if(action==2||action==3){
