@@ -165,9 +165,7 @@ static void setTftBacklight(bool on) {
 #if TFT_BACKLIGHT_PIN >= 0
   pinMode(TFT_BACKLIGHT_PIN, OUTPUT);
   uint8_t level = on ? displayBrightness : 0;
-  #if defined(TFT_BACKLIGHT_ON) && (TFT_BACKLIGHT_ON == LOW)
-    level = (uint8_t)(255 - level);
-  #endif
+  // This board uses active-HIGH backlight control on GPIO2.
   analogWrite(TFT_BACKLIGHT_PIN, level);
 #else
   (void)on;
@@ -180,7 +178,7 @@ static void loadDisplaySettings() {
   if (!displayPrefs.begin("padhanis", true)) return;
   displayAlwaysOn = displayPrefs.getBool("disp_aon", false);
   displayTimeoutMinutes = constrain(displayPrefs.getUShort("disp_tmo", 5), (uint16_t)1, (uint16_t)240);
-  displayBrightness = displayPrefs.getUChar("disp_bri", 180);
+  displayBrightness = max((uint8_t)25, displayPrefs.getUChar("disp_bri", 180));
   backGestureClicks = displayPrefs.getUChar("back_clk", 3);
   physicalBackDirection = displayPrefs.getUChar("back_dir", 0);
   displayPrefs.end();
@@ -1958,7 +1956,7 @@ select{border-color:#c9bea4!important;color-scheme:light}
 <div class="formrow">
 <div class="field"><label for="dispMode">خاموش‌شدن خودکار</label><select id="dispMode"><option value="0">همیشه روشن</option><option value="1">خاموش‌شدن خودکار</option></select></div>
 <div class="field"><label for="dispTimeout">مدت بیکاری (دقیقه)</label><input id="dispTimeout" type="number" min="1" max="240" value="5"></div>
-<div class="field"><label for="dispBrightness">روشنایی <span id="dispBrightnessValue">—</span></label><input id="dispBrightness" type="range" min="0" max="255" value="180"><small id="dispBrightnessNote" class="hint">وضعیت سخت‌افزار در حال بررسی…</small></div>
+<div class="field"><label for="dispBrightness">روشنایی <span id="dispBrightnessValue">—</span></label><input id="dispBrightness" type="range" min="25" max="255" value="180"><small id="dispBrightnessNote" class="hint">وضعیت سخت‌افزار در حال بررسی…</small></div>
 <div class="field"><label for="backClicks">رفتار چندکلیک</label><select id="backClicks"><option value="3">سه کلیک: ورود / خروج منو</option></select></div>
 <div class="field"><label for="backDirection">جهت BACK فقط داخل منو</label><select id="backDirection"><option value="0" selected>غیرفعال</option><option value="1">UP</option><option value="2">DOWN</option><option value="3">LEFT</option><option value="4">RIGHT</option></select></div>
 </div><button id="saveDisplay" class="primary" type="button">ذخیره تنظیمات نمایشگر</button></article>
@@ -3501,7 +3499,7 @@ static void handleDisplaySettings(){
   bool oldA=displayAlwaysOn;uint16_t oldT=displayTimeoutMinutes;uint8_t oldB=displayBrightness,oldC=backGestureClicks,oldD=physicalBackDirection;
   if(webServer.hasArg("alwaysOn"))displayAlwaysOn=webServer.arg("alwaysOn")=="1"||webServer.arg("alwaysOn")=="true";
   if(webServer.hasArg("timeoutMin"))displayTimeoutMinutes=(uint16_t)constrain(webServer.arg("timeoutMin").toInt(),1,240);
-  if(webServer.hasArg("brightness")&&tftBrightnessSupported)displayBrightness=(uint8_t)constrain(webServer.arg("brightness").toInt(),0,255);
+  if(webServer.hasArg("brightness")&&tftBrightnessSupported)displayBrightness=(uint8_t)constrain(webServer.arg("brightness").toInt(),25,255);
   if(webServer.hasArg("backClicks"))backGestureClicks=3;
   if(webServer.hasArg("backDirection"))physicalBackDirection=(uint8_t)constrain(webServer.arg("backDirection").toInt(),0,4);
   if(oldA==displayAlwaysOn&&oldT==displayTimeoutMinutes&&oldB==displayBrightness&&oldC==backGestureClicks&&oldD==physicalBackDirection){sendDisplaySettingsJson();return;}
@@ -4078,7 +4076,7 @@ static void physicalMenuMove(int dir){
 }
 static void physicalMenuChange(int dir){
   if(physicalMenuPage==MENU_DISPLAY){
-    if(physicalMenuSelection==0){if(tftBrightnessSupported){displayBrightness=(uint8_t)constrain((int)displayBrightness+(dir==3?16:-16),0,255);applyTftBrightness();}}
+    if(physicalMenuSelection==0){if(tftBrightnessSupported){displayBrightness=(uint8_t)constrain((int)displayBrightness+(dir==3?16:-16),25,255);applyTftBrightness();}}
     else if(physicalMenuSelection==1)displayAlwaysOn=(dir==2);
     else if(physicalMenuSelection==2)displayTimeoutMinutes=(uint16_t)constrain((int)displayTimeoutMinutes+(dir==3?1:-1),1,240);
     musicUiRedrawPending=true;
