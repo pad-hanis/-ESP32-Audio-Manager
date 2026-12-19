@@ -1962,7 +1962,9 @@ select{border-color:#c9bea4!important;color-scheme:light}
 <div class="field"><label for="backDirection">جهت BACK فقط داخل منو</label><select id="backDirection"><option value="0" selected>غیرفعال</option><option value="1">UP</option><option value="2">DOWN</option><option value="3">LEFT</option><option value="4">RIGHT</option></select></div>
 </div><button id="saveDisplay" class="primary" type="button">ذخیره تنظیمات نمایشگر</button></article>
 <article class="card"><h2>کنترل جوی‌استیک</h2><p class="note">برای هر فرمان یک عملکرد انتخاب کن؛ عملکردهای فعال تکراری نیستند. با غیرفعال‌کردن یک فرمان، عملکرد آزادشده دوباره در فهرست فرمان‌های دیگر ظاهر می‌شود. سه کلیک: ورود/خروج منوی اصلی؛ چهار کلیک: ورود/خروج صفحه رله‌ها. تنظیمات در حافظهٔ داخلی ESP32 ذخیره می‌شوند.</p><div id="joyMap" class="list"><div class="empty">در حال خواندن تنظیمات جوی‌استیک…</div></div><p class="note">GPIO34 و GPIO35 و کلید GPIO4 بدون تغییر باقی می‌مانند.</p></article>
-<article class="card"><h2>آستانه خام جوی‌استیک (ADC 0 تا 4095)</h2><p class="note">مرکز واقعی در شروع دستگاه از ADC کالیبره می‌شود. برای هر جهت آستانه خام فعال و بازگشت مستقل است؛ مقدار اولیه از مرکز با فاصله‌های ۴۵۰ و ۳۰۰ ساخته می‌شود و قابل تغییر است.</p><div id="joySensitivity" class="list"><div class="empty">در حال خواندن آستانه‌ها…</div></div><div class="formrow"><div class="field"><label for="joyDebounce">پایداری حرکت (ms)</label><input id="joyDebounce" type="number" min="30" max="300" value="75"></div><div class="field"><label for="joyNeutral">زمان تشخیص مرکز (ms)</label><input id="joyNeutral" type="number" min="30" max="500" value="100"></div><div class="field"><label for="joyRepeat">فاصله تکرار ولوم (ms)</label><input id="joyRepeat" type="number" min="50" max="500" value="110"></div></div><button id="saveJoySensitivity" class="primary" type="button">ذخیره حساسیت جوی‌استیک</button></article>
+<article class="card"><h2>پروفایل منوی TFT</h2><p class="note">عملکرد چهار جهت و کلیک هنگام حضور در منوی فیزیکی؛ مستقل از کنترل موسیقی.</p><div id="joyMenuProfile" class="list"><div class="empty">در حال خواندن پروفایل منو…</div></div></article>
+ <article class="card"><h2>پروفایل رله TFT</h2><p class="note">عملکرد چهار جهت و کلیک در صفحه رله‌ها؛ مستقل از دو پروفایل دیگر. سه کلیک برای بازگشت از منو و چهار کلیک برای ورود یا خروج صفحه رله‌ها حفظ می‌شود.</p><div id="joyRelayProfile" class="list"><div class="empty">در حال خواندن پروفایل رله…</div></div></article>
+ <article class="card"><h2>آستانه خام جوی‌استیک (ADC 0 تا 4095)</h2><p class="note">مرکز واقعی در شروع دستگاه از ADC کالیبره می‌شود. برای هر جهت آستانه خام فعال و بازگشت مستقل است؛ مقدار اولیه از مرکز با فاصله‌های ۴۵۰ و ۳۰۰ ساخته می‌شود و قابل تغییر است.</p><div id="joySensitivity" class="list"><div class="empty">در حال خواندن آستانه‌ها…</div></div><div class="formrow"><div class="field"><label for="joyDebounce">پایداری حرکت (ms)</label><input id="joyDebounce" type="number" min="30" max="300" value="75"></div><div class="field"><label for="joyNeutral">زمان تشخیص مرکز (ms)</label><input id="joyNeutral" type="number" min="30" max="500" value="100"></div><div class="field"><label for="joyRepeat">فاصله تکرار ولوم (ms)</label><input id="joyRepeat" type="number" min="50" max="500" value="110"></div></div><button id="saveJoySensitivity" class="primary" type="button">ذخیره حساسیت جوی‌استیک</button></article>
     <article class="card"><h2>شخصی‌سازی رنگ بخش‌ها</h2><p class="note">برای هر بخش، رنگ عنوان‌ها و رنگ نوار سربرگ مستقل است. تغییر رنگ در پیش‌نمایش همین صفحه دیده می‌شود.</p><div id="themeColors" class="list"></div><div class="formrow"><button id="copyDeviceTheme" type="button">کپی رنگ‌های نمایشگر همین دستگاه</button><button id="saveTheme" class="primary" type="button">ذخیره رنگ‌ها</button></div><p class="note">کپی، رنگ نوار و نوشته‌های نمایشگر فیزیکی را روی همه بخش‌های رابط وب اعمال می‌کند؛ برای ثبت نهایی، ذخیره را بزنید.</p></article>
     <article class="card"><h2>رنگ‌بندی نمایشگر فیزیکی</h2><p class="note">این دو رنگ فقط روی نمایشگر TFT دستگاه اعمال می‌شوند؛ رنگ‌بندی پنل وب و بخش‌های سایت را تغییر نمی‌دهند. برای انتخاب دقیق، یک تصویر از گالری گوشی باز کنید و روی نقطهٔ رنگ دلخواه بزنید.</p><div class="formrow"><div class="field"><label for="deviceColorTarget">رنگی که می‌خواهید تغییر کند</label><select id="deviceColorTarget"><option value="header">زمینه نوار بالایی PADHANIS</option><option value="brandText">رنگ نوشته PADHANIS</option></select></div><div class="field"><label>قطره‌چکان رنگ</label><input id="deviceColorImage" type="file" accept="image/*" hidden><button id="openColorGallery" type="button"><svg viewBox="0 0 24 24" width="19" height="19" style="vertical-align:-4px;margin-left:6px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round"><path d="m14 4 6 6M12.5 5.5l6 6-8.5 8.5H4v-6zM4 20h7"/></svg>باز کردن گالری و انتخاب رنگ</button></div></div><canvas id="deviceColorCanvas" class="color-sample-canvas" hidden></canvas><div class="device-color-preview"><span id="deviceColorSwatch" class="device-color-swatch"></span><span id="deviceColorHex">#008B8B</span><span id="deviceColorTargetLabel">زمینه نوار بالایی PADHANIS</span></div><button id="saveDeviceColors" class="primary" type="button">ذخیره رنگ‌های نمایشگر فیزیکی</button></article>
     <article class="card"><h2>تنظیم سریع</h2><p class="muted small">این عمل صدا را روی ۲۵٪ تنظیم می‌کند و حالت پخش را به «یک‌بار» برمی‌گرداند.</p><button id="reset" class="primary">بازگردانی تنظیم پخش</button></article>
@@ -2043,6 +2045,12 @@ async function loadDisplaySettings(){try{const r=await req('/api/display');if(!r
 $('#dispBrightness').addEventListener('input',()=>$('#dispBrightnessValue').textContent=$('#dispBrightness').value);
 $('#saveDisplay').addEventListener('click',async()=>{const body=new URLSearchParams({alwaysOn:$('#dispMode').value==='0'?'1':'0',timeoutMin:$('#dispTimeout').value,brightness:$('#dispBrightness').value,backClicks:'3',backDirection:$('#backDirection').value});try{const r=await req('/api/display',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body});if(!r.ok)throw Error();toast('تنظیمات نمایشگر ذخیره شد');await loadDisplaySettings()}catch(_){toast('ذخیره تنظیمات نمایشگر ناموفق بود',true)}});
 async function loadJoyMap(){try{const r=await req('/api/joystick');if(!r.ok)throw Error();const j=await r.json();if(Array.isArray(j.map)&&j.map.length===5)joyMapValues=j.map;renderJoyMap()}catch(_){renderJoyMap();toast('خواندن تنظیمات جوی‌استیک ناموفق بود',true)}}
+ const MENU_PROFILE_ACTIONS=[["up","حرکت به بالا"],["down","حرکت به پایین"],["left","کاهش / چپ"],["right","افزایش / راست"],["select","انتخاب"],["back","بازگشت"],["off","غیرفعال"]];
+ const RELAY_PROFILE_ACTIONS=[["up","حرکت به بالا"],["down","حرکت به پایین"],["left","حرکت به چپ"],["right","حرکت به راست"],["toggle","تغییر وضعیت رله انتخاب‌شده"],["back","بازگشت"],["off","غیرفعال"]];
+ let menuProfileValues=["up","down","left","right","select"],relayProfileValues=["up","down","left","right","toggle"];
+ async function loadJoystickProfiles(){try{const r=await req("/api/joystick-profiles");if(!r.ok)throw Error();const j=await r.json();if(Array.isArray(j.menu)&&j.menu.length===5)menuProfileValues=j.menu;if(Array.isArray(j.relay)&&j.relay.length===5)relayProfileValues=j.relay;renderJoystickProfiles()}catch(_){renderJoystickProfiles();toast("خواندن پروفایل‌های منو و رله ناموفق بود",true)}}
+ function renderProfileMap(hostId,values,actions){const host=$(hostId);if(!host)return;host.replaceChildren();JOY_GESTURES.forEach((g,i)=>{const row=h("div",{class:"item"}),sel=h("select",{"aria-label":g});row.append(h("span",{class:"nm"},g));actions.forEach(([v,label])=>{const o=h("option",{value:v},label);if(values[i]===v)o.selected=true;sel.append(o)});sel.addEventListener("change",()=>{const old=values.slice();values[i]=sel.value;const body=new URLSearchParams();menuProfileValues.forEach((v,n)=>body.set("m"+n,v));relayProfileValues.forEach((v,n)=>body.set("r"+n,v));req("/api/joystick-profiles",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body}).then(r=>{if(!r.ok)throw Error();toast("پروفایل‌های مستقل جوی‌استیک ذخیره شدند")}).catch(()=>{values.splice(0,values.length,...old);renderJoystickProfiles();toast("ذخیره پروفایل جوی‌استیک ناموفق بود",true)})});row.append(sel);host.append(row)})}
+ function renderJoystickProfiles(){renderProfileMap("#joyMenuProfile",menuProfileValues,MENU_PROFILE_ACTIONS);renderProfileMap("#joyRelayProfile",relayProfileValues,RELAY_PROFILE_ACTIONS)}
 function renderJoyMap(){const host=$('#joyMap');if(!host)return;host.replaceChildren();JOY_GESTURES.forEach((g,i)=>{const row=h('div',{class:'item'});row.append(h('span',{class:'nm'},g));const sel=h('select',{'aria-label':g});const used=joyMapValues.filter((v,n)=>n!==i&&v!=='off');JOY_ACTIONS.forEach(([v,label])=>{if(v==='off'||!used.includes(v)||joyMapValues[i]===v){const o=h('option',{value:v},label);if(joyMapValues[i]===v)o.selected=true;sel.append(o)}});sel.addEventListener('change',async()=>{const old=[...joyMapValues];joyMapValues[i]=sel.value;const body=new URLSearchParams();joyMapValues.forEach((v,n)=>body.set('g'+n,v));try{const r=await req('/api/joystick',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body});if(!r.ok)throw Error();toast('تنظیم جوی‌استیک در حافظه داخلی ESP32 ذخیره شد');renderJoyMap()}catch(_){joyMapValues=old;renderJoyMap();toast('ذخیره تنظیمات جوی‌استیک ناموفق بود',true)}});row.append(sel);host.append(row)});const relay=h('div',{class:'item'});relay.append(h('span',{class:'nm'},'چهار بار کلیک'));relay.append(h('strong',{},'ورود / خروج از صفحه رله‌ها'));host.append(relay)}
 
 
@@ -2106,7 +2114,7 @@ function applySectionLocks(){[['seekEnable',['homeSeekbar','seekbar']],['volumeE
 function applySettingsLock(){const section=$('#settings'),toggle=$('#settingsLock');if(!section||!toggle)return;const locked=toggle.checked;section.classList.toggle('settings-locked',locked);section.querySelectorAll('.card').forEach(card=>{if(card.id!=='settingsLockCard')card.inert=locked;});}
 (()=>{const toggle=$('#settingsLock');if(!toggle)return;toggle.checked=localStorage.getItem('padhanis_settings_locked')==='1';toggle.addEventListener('change',()=>{localStorage.setItem('padhanis_settings_locked',toggle.checked?'1':'0');applySettingsLock();});applySettingsLock();})();
 ['seekEnable','volumeEnable','relayEnable','eqLock'].forEach(id=>{const el=$('#'+id);if(el){const saved=localStorage.getItem('padhanis_'+id);if(saved!==null)el.checked=saved==='1';el.addEventListener('change',()=>{localStorage.setItem('padhanis_'+id,el.checked?'1':'0');applySectionLocks();});}});
-function secGetToken(){return localStorage.getItem('padh_admin_token')||sessionStorage.getItem('padh_admin_token')||'';}function secStoreToken(token){localStorage.setItem('padh_admin_token',token);localStorage.setItem('padh_admin_remember_mac','1');localStorage.removeItem('padh_admin_ask_each');sessionStorage.removeItem('padh_admin_token')}function secClearToken(){localStorage.removeItem('padh_admin_token');sessionStorage.removeItem('padh_admin_token')}async function secEnsureRememberedAdmin(){if(secGetToken())return;try{const r=await fetch('/api/security/auto-login',{method:'POST',cache:'no-store'});const d=await r.json();if(r.ok&&d.token)secStoreToken(d.token)}catch(_){}}function route(){page=(location.hash||'#home').slice(1);if(!$('#'+page))page='home';if(page==='settings'&&!secGetToken()){page='connections';history.replaceState(null,'','#connections');secEnsureRememberedAdmin().then(()=>{if(secGetToken())location.hash='#settings';else toast('این MAC در فهرست مدیران ثبت نشده است؛ ورود مدیر لازم است.',true);});}$$('.pg').forEach(s=>s.classList.toggle('on',s.id===page));$$('#tabs a').forEach(a=>{const on=a.getAttribute('href')==='#'+page;a.classList.toggle('on',on);if(on)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});const names={home:'داشبورد',player:'پخش موسیقی',alarms:'زنگ‌ها و برنامه‌ها',files:'مدیریت کارت حافظه',today:'برنامه امروز',connections:'اتصالات',settings:'تنظیمات'};$('#pagetitle').textContent=names[page]||names.home;if(page==='home'){loadRelayNames();loadRelayGroups()}else if(page==='alarms'){loadAlarms();loadAlarmFiles();loadTime();loadRelayNames();loadRelayGroups()}else if(page==='player'){loadFiles()}else if(page==='files')loadFiles();else if(page==='today')renderToday();else if(page==='connections')secRefresh();else if(page==='settings'){renderSettings();loadRelayNames();loadRelayGroups();loadJoyMap();loadDisplaySettings();loadJoySensitivity();loadTheme();loadDeviceColors()}}
+function secGetToken(){return localStorage.getItem('padh_admin_token')||sessionStorage.getItem('padh_admin_token')||'';}function secStoreToken(token){localStorage.setItem('padh_admin_token',token);localStorage.setItem('padh_admin_remember_mac','1');localStorage.removeItem('padh_admin_ask_each');sessionStorage.removeItem('padh_admin_token')}function secClearToken(){localStorage.removeItem('padh_admin_token');sessionStorage.removeItem('padh_admin_token')}async function secEnsureRememberedAdmin(){if(secGetToken())return;try{const r=await fetch('/api/security/auto-login',{method:'POST',cache:'no-store'});const d=await r.json();if(r.ok&&d.token)secStoreToken(d.token)}catch(_){}}function route(){page=(location.hash||'#home').slice(1);if(!$('#'+page))page='home';if(page==='settings'&&!secGetToken()){page='connections';history.replaceState(null,'','#connections');secEnsureRememberedAdmin().then(()=>{if(secGetToken())location.hash='#settings';else toast('این MAC در فهرست مدیران ثبت نشده است؛ ورود مدیر لازم است.',true);});}$$('.pg').forEach(s=>s.classList.toggle('on',s.id===page));$$('#tabs a').forEach(a=>{const on=a.getAttribute('href')==='#'+page;a.classList.toggle('on',on);if(on)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});const names={home:'داشبورد',player:'پخش موسیقی',alarms:'زنگ‌ها و برنامه‌ها',files:'مدیریت کارت حافظه',today:'برنامه امروز',connections:'اتصالات',settings:'تنظیمات'};$('#pagetitle').textContent=names[page]||names.home;if(page==='home'){loadRelayNames();loadRelayGroups()}else if(page==='alarms'){loadAlarms();loadAlarmFiles();loadTime();loadRelayNames();loadRelayGroups()}else if(page==='player'){loadFiles()}else if(page==='files')loadFiles();else if(page==='today')renderToday();else if(page==='connections')secRefresh();else if(page==='settings'){renderSettings();loadRelayNames();loadRelayGroups();loadJoyMap();loadJoystickProfiles();loadDisplaySettings();loadJoySensitivity();loadTheme();loadDeviceColors()}}
 $$('#tabs a').forEach(a=>a.addEventListener('click',e=>{e.preventDefault();const target=a.getAttribute('href');if(!target)return;if(location.hash===target)route();else location.hash=target;}));addEventListener('hashchange',route);document.addEventListener('visibilitychange',()=>{if(!document.hidden){status();loadTime()}});setInterval(()=>{if(!busy&&!document.hidden)status()},4000);// زمان از RTC خوانده می‌شود؛ نمایشگر با همان نمونه محلی جلو می‌رود و درخواست دوره‌ای ندارد.(async()=>{await status();await loadTime();await loadTheme();await secEnsureRememberedAdmin();route()})();
 
 
@@ -3536,6 +3544,8 @@ void setupWebServer()
   const char* securityHeaders[]={"X-Admin-Token"};webServer.collectHeaders(securityHeaders,1);
   webServer.on("/api/joystick", HTTP_GET, [](){if(!needAdmin())return;handleApiJoystick();});
   webServer.on("/api/joystick", HTTP_POST, [](){if(!needAdmin())return;handleApiJoystick();});
+  webServer.on("/api/joystick-profiles", HTTP_GET, [](){if(!needAdmin())return;handleApiJoystickProfiles();});
+  webServer.on("/api/joystick-profiles", HTTP_POST, [](){if(!needAdmin())return;handleApiJoystickProfiles();});
   webServer.on("/api/joystick-sensitivity", HTTP_GET, [](){if(!needAdmin())return;handleApiJoySensitivity();});
   webServer.on("/api/joystick-sensitivity", HTTP_POST, [](){if(!needAdmin())return;handleApiJoySensitivity();});
   webServer.on("/api/theme", HTTP_GET, [](){if(!needAdmin())return;handleApiTheme();});
@@ -3594,6 +3604,25 @@ const char* joyActionNames[8]={"prev","next","voldown","volup","toggle","stop","
 // Default: up=volume up, down=volume down, left=previous, right=next, press=play/pause.
 uint8_t joyActionMap[5]={3,2,0,1,4};
 int8_t joyActionFromName(const String& n){for(int i=0;i<8;i++)if(n==joyActionNames[i])return i;return -1;}
+uint8_t joyMenuMap[5]={0,1,2,3,4};
+uint8_t joyRelayMap[5]={0,1,2,3,4};
+static const char* joyMenuActionNames[7]={"up","down","left","right","select","back","off"};
+static const char* joyRelayActionNames[7]={"up","down","left","right","toggle","back","off"};
+void loadJoystickProfiles(){
+  uint8_t m[5],r[5];
+  if(!joystickPrefs.begin("padhanis",true))return;
+  size_t nm=joystickPrefs.getBytes("joymenu",m,sizeof(m));
+  size_t nr=joystickPrefs.getBytes("joyrelay",r,sizeof(r));
+  joystickPrefs.end();
+  if(nm==sizeof(m)){bool ok=true;for(uint8_t v:m)if(v>6)ok=false;if(ok)memcpy(joyMenuMap,m,sizeof(m));}
+  if(nr==sizeof(r)){bool ok=true;for(uint8_t v:r)if(v>6)ok=false;if(ok)memcpy(joyRelayMap,r,sizeof(r));}
+}
+bool saveJoystickProfiles(){
+  if(!joystickPrefs.begin("padhanis",false))return false;
+  bool ok=joystickPrefs.putBytes("joymenu",joyMenuMap,sizeof(joyMenuMap))==sizeof(joyMenuMap);
+  ok=(joystickPrefs.putBytes("joyrelay",joyRelayMap,sizeof(joyRelayMap))==sizeof(joyRelayMap))&&ok;
+  joystickPrefs.end();return ok;
+}
 void loadJoystickConfig(){
   uint8_t stored[5];
   if(!joystickPrefs.begin("padhanis", true))return;
@@ -3723,6 +3752,29 @@ void handleApiJoystick(){
   webServer.sendHeader("Cache-Control","no-store");webServer.send(200,"application/json; charset=utf-8",j);
 }
 void handleApiJoystickLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleApiJoystick();if(sdMutex)xSemaphoreGive(sdMutex);}
+static void handleApiJoystickProfiles(){
+  if(webServer.method()==HTTP_POST){
+    uint8_t m[5],r[5];
+    for(int i=0;i<5;i++){
+      String mk="m"+String(i),rk="r"+String(i);
+      if(!webServer.hasArg(mk)||!webServer.hasArg(rk)){webServer.send(400,"application/json","{\"ok\":false,\"error\":\"missing\"}");return;}
+      int mv=-1,rv=-1;
+      for(int k=0;k<7;k++){if(webServer.arg(mk)==joyMenuActionNames[k])mv=k;if(webServer.arg(rk)==joyRelayActionNames[k])rv=k;}
+      if(mv<0||rv<0){webServer.send(400,"application/json","{\"ok\":false,\"error\":\"invalid\"}");return;}
+      m[i]=(uint8_t)mv;r[i]=(uint8_t)rv;
+    }
+    uint8_t oldM[5],oldR[5];
+    portENTER_CRITICAL(&joyConfigMux);memcpy(oldM,joyMenuMap,5);memcpy(oldR,joyRelayMap,5);memcpy(joyMenuMap,m,5);memcpy(joyRelayMap,r,5);portEXIT_CRITICAL(&joyConfigMux);
+    if(!saveJoystickProfiles()){portENTER_CRITICAL(&joyConfigMux);memcpy(joyMenuMap,oldM,5);memcpy(joyRelayMap,oldR,5);portEXIT_CRITICAL(&joyConfigMux);webServer.send(500,"application/json","{\"ok\":false}");return;}
+    webServer.send(200,"application/json","{\"ok\":true}");return;
+  }
+  String j="{\"menu\":[";
+  for(int i=0;i<5;i++){if(i)j+=',';j+=(char)34;j+=joyMenuActionNames[joyMenuMap[i]];j+=(char)34;}
+  j+="],\"relay\":[";
+  for(int i=0;i<5;i++){if(i)j+=',';j+=(char)34;j+=joyRelayActionNames[joyRelayMap[i]];j+=(char)34;}
+  j+="]}";
+  webServer.sendHeader("Cache-Control","no-store");webServer.send(200,"application/json; charset=utf-8",j);
+}
 
 // ==================== TFT MUSIC UI / JOYSTICK ====================
 int musicUiSelection = 0;
@@ -4089,7 +4141,7 @@ void initializeAudioSubsystem(){
   }
   portENTER_CRITICAL(&volumeTargetMux);joystickVolumeTarget=volumeGain;portEXIT_CRITICAL(&volumeTargetMux);
   Serial.printf("[AUDIO] Restored master volume: %d%%\\n",(int)lroundf(volumeGain*100.0f));
-  if(!sdReady)Serial.println("[AUDIO] SD unavailable; player disabled");else{loadAlarmsFromSD();loadEQSettings();}loadJoystickConfig();
+  if(!sdReady)Serial.println("[AUDIO] SD unavailable; player disabled");else{loadAlarmsFromSD();loadEQSettings();}loadJoystickConfig();loadJoystickProfiles();
 #if JOY_ENABLED
   pinMode(JOY_SW_PIN,INPUT_PULLUP);analogReadResolution(12);delay(60);uint32_t sx=0,sy=0;for(int i=0;i<24;i++){sx+=analogRead(JOY_X_PIN);sy+=analogRead(JOY_Y_PIN);delay(2);}joyCenterX=sx/24;joyCenterY=sy/24;loadJoyThresholdSettings();Serial.printf("[JOY] Calibrated X=%d Y=%d\n",joyCenterX,joyCenterY);
 #endif
