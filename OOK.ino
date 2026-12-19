@@ -400,7 +400,7 @@ void setupStorage()
   if (!sdStarted || SD.cardType() == CARD_NONE)
   {
     sdReady = false;
-    Serial.println("[SD] ERROR: SD card unavailable.");
+    Serial.println("[SD] ERROR: SD card unavailable; automatic reconnect enabled.");
     return;
   }
   sdReady = true;
@@ -652,6 +652,9 @@ uint32_t activeAlarmId = 0;
 #define RELAY_SCL_PIN 17
 #define RELAY_PCF_ADDRESS 0x20
 #define RELAY_NAMES_PATH "/relay_names.cfg"
+#define RELAY_GROUPS_PATH "/relay_groups.cfg"
+uint8_t relayGroupId[8]={0,0,0,0,0,0,0,0};
+uint8_t expandRelayGroups(uint8_t mask){for(uint8_t g=1;g<=4;g++){uint8_t m=0;for(uint8_t i=0;i<8;i++)if(relayGroupId[i]==g)m|=(uint8_t)(1U<<i);if(mask&m)mask|=m;}return mask;}
 TwoWire RelayWire(1);
 String relayNames[8] = {"رله ۱","رله ۲","رله ۳","رله ۴","رله ۵","رله ۶","رله ۷","رله ۸"};
 uint8_t lastRelayOutput = 0xFF;
@@ -905,7 +908,7 @@ bool validAlarmRecord(const AlarmItem& a)
   if (a.file.length() && (!safePath(a.file) || !isMP3(a.file))) return false;
   if (a.date.length() && !validDateString(a.date)) return false;
   if (!a.date.length() && (!a.daysMask || (a.daysMask & 0x80))) return false;
-  return a.repeatCount>=1 && a.repeatCount<=20 && a.gain>=0.0f && a.gain<=3.0f;
+  return a.repeatCount>=1 && a.repeatCount<=20 && a.gain>=0.0f && a.gain<=3.8f;
 }
 
 void loadAlarmsFromSD()
@@ -1060,6 +1063,7 @@ bool relayScheduleActive(const AlarmItem& a, const struct tm& nowFields)
 
 void writeRelayMask(uint8_t activeMask)
 {
+  activeMask=expandRelayGroups(activeMask);
   const uint8_t output=(uint8_t)~activeMask;
   if(relayOutputKnown && output==lastRelayOutput) return;
   RelayWire.beginTransmission(RELAY_PCF_ADDRESS);
@@ -1133,8 +1137,12 @@ bool saveRelayNames()
   return true;
 }
 
+void loadRelayGroups(){for(uint8_t i=0;i<8;i++)relayGroupId[i]=0;if(!SD.exists(RELAY_GROUPS_PATH))return;File f=SD.open(RELAY_GROUPS_PATH,FILE_READ);if(!f)return;for(uint8_t i=0;i<8&&f.available();i++){String v=f.readStringUntil('\\n');v.trim();relayGroupId[i]=(uint8_t)constrain(v.toInt(),0,4);}f.close();}
+bool saveRelayGroups(){const char* t="/relay_groups.tmp";const char* b="/relay_groups.bak";if(SD.exists(t))SD.remove(t);File f=SD.open(t,FILE_WRITE);if(!f)return false;for(uint8_t i=0;i<8;i++)f.println((int)relayGroupId[i]);f.flush();f.close();bool had=SD.exists(RELAY_GROUPS_PATH);if(SD.exists(b))SD.remove(b);if(had&&!SD.rename(RELAY_GROUPS_PATH,b)){SD.remove(t);return false;}if(!SD.rename(t,RELAY_GROUPS_PATH)){if(had)SD.rename(b,RELAY_GROUPS_PATH);SD.remove(t);return false;}if(had&&SD.exists(b))SD.remove(b);return true;}
+void handleApiRelayGroups(){String j="[";for(uint8_t i=0;i<8;i++){if(i)j+=",";j+=String((int)relayGroupId[i]);}j+="]";webServer.sendHeader("Cache-Control","no-store");webServer.send(200,"application/json",j);}
+void handleRelayGroupsPost(){uint8_t p[8];for(uint8_t i=0;i<8;i++){String k="relayGroup"+String(i);if(!webServer.hasArg(k.c_str())){webServer.send(400,"text/plain","Missing group");return;}int v=webServer.arg(k.c_str()).toInt();if(v<0||v>4){webServer.send(400,"text/plain","Group must be 0..4");return;}p[i]=(uint8_t)v;}uint8_t old[8];memcpy(old,relayGroupId,8);memcpy(relayGroupId,p,8);if(!saveRelayGroups()){memcpy(relayGroupId,old,8);webServer.send(500,"text/plain","Save failed");return;}manualRelayMask=expandRelayGroups((uint8_t)manualRelayMask);manualRelayOverrideMask=expandRelayGroups((uint8_t)manualRelayOverrideMask);Serial.println("[RELAY] Groups saved");webServer.send(200,"text/plain","OK");}
 void handleApiRelayNames()
-{
+{}
   String j="[";
   for(int i=0;i<8;++i)
   {
@@ -1917,8 +1925,8 @@ select{border-color:#c9bea4!important;color-scheme:light}
         <div class="volhead"><label><input class="section-enable" id="seekEnable" type="checkbox" checked> موقعیت پخش موسیقی</label><strong id="homePtime">00:00 / 00:00</strong></div>
         <div class="home-seek-row"><input id="homeSeekbar" type="range" min="0" max="100" step="1" value="0" aria-label="جابه‌جایی در موسیقی"><button id="homeSpeed" type="button" class="speed-chip" aria-label="تغییر سرعت پخش">1×</button></div>
         <div class="hint">سرعت‌های قابل انتخاب: ۰٫۵×، ۱×، ۱٫۵× و ۲×.</div>
-        <div class="volhead"><label><input class="section-enable" id="volumeEnable" type="checkbox" checked> بلندی صدا (۰ تا ۱۲۰٪)</label><strong id="vv">—</strong></div>
-        <input id="vol" class="volume-range" type="range" min="0" max="120" step="1" value="25" aria-label="بلندی صدا">
+        <div class="volhead"><label><input class="section-enable" id="volumeEnable" type="checkbox" checked> بلندی صدا (۰ تا ۳۸۰٪)</label><strong id="vv">—</strong></div>
+        <input id="vol" class="volume-range" type="range" min="0" max="380" step="1" value="25" aria-label="بلندی صدا">
         <div class="hint">حداکثر تقویت دیجیتال به ۱۲۰٪ محدود شده است.</div>
         <div id="relaySectionHead" class="quick-relay-head"><label><input class="section-enable" id="relayEnable" type="checkbox" checked> کنترل دستی رله‌ها</label></div>
         <div id="quickRelays" class="quick-relay-grid"><div class="empty">در حال دریافت نام رله‌ها…</div></div>
@@ -1929,13 +1937,13 @@ select{border-color:#c9bea4!important;color-scheme:light}
     <article class="card"><h2>دسترسی سریع</h2><div class="modes" style="justify-content:flex-start"><button class="primary" onclick="location.hash='#files'">باز کردن کارت حافظه</button><button onclick="location.hash='#settings'">مشاهده تنظیمات</button></div><p class="note">برای کارکرد این صفحه، به شبکه Wi-Fi خود ESP32 وصل شوید و آدرس محلی دستگاه را در مرورگر باز کنید.</p></article>
   </section>
   <section id="player" class="pg">
-    <article class="card player"><div class="eyebrow">NOW PLAYING</div><div class="art no-cover"><img id="playerCoverArt" alt="جلد موسیقی" onerror="this.hidden=true;this.parentElement.classList.add('no-cover')" hidden><span class="cover-fallback">♫</span></div><div id="ptrk" class="trk">موسیقی انتخاب نشده</div><div id="pst" class="state">آماده پخش</div><div class="ctl"><button data-a="/prev" title="موسیقی قبلی"><svg viewBox="0 0 24 24"><path d="M5 5v14M19 6 8 12l11 6z"/></svg></button><button data-a="/toggle" class="main" title="پخش / مکث"><svg class="transportIcon2" viewBox="0 0 24 24"><path d="M7 4 20 12 7 20z"/></svg></button><button data-a="/next" title="موسیقی بعدی"><svg viewBox="0 0 24 24"><path d="M19 5v14M5 6l11 6-11 6z"/></svg></button></div><div class="volhead"><label for="seekbar">زمان موسیقی</label><strong id="ptime">00:00 / 00:00</strong></div><input id="seekbar" type="range" min="0" max="100" step="1" value="0" aria-label="جابه‌جایی در موسیقی"><div class="volhead"><label for="pvol">بلندی صدا (۰ تا ۱۲۰٪)</label><strong id="pvv">—</strong></div><input id="pvol" class="volume-range" type="range" min="0" max="120" step="1" value="25"><p class="note">برای جلوگیری از تقه و لگ، تغییر صدا پس از رسیدن درخواست به فریمور اعمال می‌شود. بالاتر از ۱۰۰٪ ممکن است اعوجاج ایجاد کند.</p></article>
+    <article class="card player"><div class="eyebrow">NOW PLAYING</div><div class="art no-cover"><img id="playerCoverArt" alt="جلد موسیقی" onerror="this.hidden=true;this.parentElement.classList.add('no-cover')" hidden><span class="cover-fallback">♫</span></div><div id="ptrk" class="trk">موسیقی انتخاب نشده</div><div id="pst" class="state">آماده پخش</div><div class="ctl"><button data-a="/prev" title="موسیقی قبلی"><svg viewBox="0 0 24 24"><path d="M5 5v14M19 6 8 12l11 6z"/></svg></button><button data-a="/toggle" class="main" title="پخش / مکث"><svg class="transportIcon2" viewBox="0 0 24 24"><path d="M7 4 20 12 7 20z"/></svg></button><button data-a="/next" title="موسیقی بعدی"><svg viewBox="0 0 24 24"><path d="M19 5v14M5 6l11 6-11 6z"/></svg></button></div><div class="volhead"><label for="seekbar">زمان موسیقی</label><strong id="ptime">00:00 / 00:00</strong></div><input id="seekbar" type="range" min="0" max="100" step="1" value="0" aria-label="جابه‌جایی در موسیقی"><div class="volhead"><label for="pvol">بلندی صدا (۰ تا ۳۸۰٪)</label><strong id="pvv">—</strong></div><input id="pvol" class="volume-range" type="range" min="0" max="380" step="1" value="25"><p class="note">برای جلوگیری از تقه و لگ، تغییر صدا پس از رسیدن درخواست به فریمور اعمال می‌شود. بالاتر از ۱۰۰٪ ممکن است اعوجاج ایجاد کند.</p></article>
 
     <article class="card"><div class="sectionhead"><h2>انتخاب موسیقی</h2><button onclick="location.hash='#files'">مرور پوشه‌ها</button></div><div id="playerlist" class="list"><div class="empty">برای انتخاب موسیقی، کارت حافظه را باز کنید.</div></div></article>
   </section>
   <section id="alarms" class="pg">
     <article class="card"><h2>ساعت دستگاه</h2><div id="alban" class="banner">در حال بررسی ساعت…</div><form id="clockform" class="formrow"><div class="field full"><label for="clockdt">تاریخ و ساعت</label><input id="clockdt" name="dt" type="datetime-local" required></div><button class="primary" type="submit">تنظیم ساعت دستگاه</button></form><p class="note">برای حفظ ساعت پس از قطع برق، ماژول DS3231 باید نصب باشد.</p></article>
-    <article class="card"><h2>افزودن زنگ</h2><form id="alarmform" class="formrow"><div class="field"><label>نام زنگ</label><input name="alarmName" maxlength="48" value="زنگ جدید" required></div><div class="field"><label>ساعت</label><input name="alarmTime" type="time" required></div><div class="field"><label>موسیقی (اختیاری برای برنامه رله‌ای)</label><select id="alarmFile" name="alarmFile"><option value="">در حال بارگذاری فایل‌ها…</option></select></div><div class="field"><label>ساعت پایان گروه رله</label><input name="relayEndTime" type="time"></div><div class="field full"><label>رله‌های این برنامه</label><div class="modes"><label><input type="checkbox" name="r0"> <span id="relayLabel0">رله ۱</span></label><label><input type="checkbox" name="r1"> <span id="relayLabel1">رله ۲</span></label><label><input type="checkbox" name="r2"> <span id="relayLabel2">رله ۳</span></label><label><input type="checkbox" name="r3"> <span id="relayLabel3">رله ۴</span></label><label><input type="checkbox" name="r4"> <span id="relayLabel4">رله ۵</span></label><label><input type="checkbox" name="r5"> <span id="relayLabel5">رله ۶</span></label><label><input type="checkbox" name="r6"> <span id="relayLabel6">رله ۷</span></label><label><input type="checkbox" name="r7"> <span id="relayLabel7">رله ۸</span></label></div></div><div class="field"><label>الگو</label><select name="schedule" id="schedule"><option value="daily">هر روز</option><option value="workdays">شنبه تا چهارشنبه</option><option value="weekend">پنجشنبه و جمعه</option><option value="custom">روزهای انتخابی</option><option value="once">یک‌بار در تاریخ مشخص</option></select></div><div class="field" id="datefield" hidden><label>تاریخ زنگ یک‌باره</label><input name="alarmDate" type="date"></div><div class="field"><label>تعداد پخش (۱ تا ۲۰)</label><input name="alarmRepeat" type="number" min="1" max="20" value="1" required></div><div class="field"><label>صدای زنگ (۰ تا ۱۲۰٪)</label><input name="alarmGain" type="number" min="0" max="120" step="1" value="50" required></div><div class="field"><label><input name="alarmEnabled" type="checkbox" checked> فعال باشد</label></div><div id="customdays" class="field full" hidden><label>روزهای هفته (شنبه تا جمعه)</label><div class="modes"><label><input type="checkbox" name="d0" checked> ش</label><label><input type="checkbox" name="d1" checked> ی</label><label><input type="checkbox" name="d2" checked> د</label><label><input type="checkbox" name="d3" checked> س</label><label><input type="checkbox" name="d4" checked> چ</label><label><input type="checkbox" name="d5"> پ</label><label><input type="checkbox" name="d6"> ج</label></div></div><button class="uploadbtn" type="submit">ذخیره زنگ</button></form></article>
+    <article class="card"><h2>افزودن زنگ</h2><form id="alarmform" class="formrow"><div class="field"><label>نام زنگ</label><input name="alarmName" maxlength="48" value="زنگ جدید" required></div><div class="field"><label>ساعت</label><input name="alarmTime" type="time" required></div><div class="field"><label>موسیقی (اختیاری برای برنامه رله‌ای)</label><select id="alarmFile" name="alarmFile"><option value="">در حال بارگذاری فایل‌ها…</option></select></div><div class="field"><label>ساعت پایان گروه رله</label><input name="relayEndTime" type="time"></div><div class="field full"><label>رله‌های این برنامه</label><div class="modes"><label><input type="checkbox" name="r0"> <span id="relayLabel0">رله ۱</span></label><label><input type="checkbox" name="r1"> <span id="relayLabel1">رله ۲</span></label><label><input type="checkbox" name="r2"> <span id="relayLabel2">رله ۳</span></label><label><input type="checkbox" name="r3"> <span id="relayLabel3">رله ۴</span></label><label><input type="checkbox" name="r4"> <span id="relayLabel4">رله ۵</span></label><label><input type="checkbox" name="r5"> <span id="relayLabel5">رله ۶</span></label><label><input type="checkbox" name="r6"> <span id="relayLabel6">رله ۷</span></label><label><input type="checkbox" name="r7"> <span id="relayLabel7">رله ۸</span></label></div></div><div class="field"><label>الگو</label><select name="schedule" id="schedule"><option value="daily">هر روز</option><option value="workdays">شنبه تا چهارشنبه</option><option value="weekend">پنجشنبه و جمعه</option><option value="custom">روزهای انتخابی</option><option value="once">یک‌بار در تاریخ مشخص</option></select></div><div class="field" id="datefield" hidden><label>تاریخ زنگ یک‌باره</label><input name="alarmDate" type="date"></div><div class="field"><label>تعداد پخش (۱ تا ۲۰)</label><input name="alarmRepeat" type="number" min="1" max="20" value="1" required></div><div class="field"><label>صدای زنگ (۰ تا ۳۸۰٪)</label><input name="alarmGain" type="number" min="0" max="380" step="1" value="50" required></div><div class="field"><label><input name="alarmEnabled" type="checkbox" checked> فعال باشد</label></div><div id="customdays" class="field full" hidden><label>روزهای هفته (شنبه تا جمعه)</label><div class="modes"><label><input type="checkbox" name="d0" checked> ش</label><label><input type="checkbox" name="d1" checked> ی</label><label><input type="checkbox" name="d2" checked> د</label><label><input type="checkbox" name="d3" checked> س</label><label><input type="checkbox" name="d4" checked> چ</label><label><input type="checkbox" name="d5"> پ</label><label><input type="checkbox" name="d6"> ج</label></div></div><button class="uploadbtn" type="submit">ذخیره زنگ</button></form></article>
     <article class="card"><h2>زنگ‌های ذخیره‌شده</h2><div id="allist" class="list"><div class="empty">در حال بارگذاری…</div></div></article>
   </section>
   <section id="files" class="pg">
@@ -1958,7 +1966,7 @@ select{border-color:#c9bea4!important;color-scheme:light}
     <article class="card"><h2>اطلاعات دستگاه</h2><dl id="sinfo" class="sys"></dl></article>
     <article class="card"><h2>ساعت دستگاه (ماژول RTC)</h2><p class="note">ساعت سربرگ از زمان واقعی ماژول RTC خوانده می‌شود و در مرورگر فقط جلو می‌رود؛ برای تازه‌کردن، درخواست خودکار و دقیقه‌ای به ESP32 ارسال نمی‌شود.</p><div class="formrow"><button id="copyRtcClock" type="button">خواندن ساعت خود دستگاه</button><div class="field"><label for="manualRtcDate">تاریخ دستی</label><input id="manualRtcDate" type="date"></div><div class="field"><label for="manualRtcTime">ساعت دستی</label><input id="manualRtcTime" type="time" step="1"></div><button id="setRtcClock" class="primary" type="button">ثبت ساعت دستی در ماژول RTC</button></div></article>
 
-     <article class="card"><h2>نام‌گذاری ۸ رله</h2><form id="relaynames" class="formrow"><div class="field"><label>نام رله ۱</label><input name="relayName0" maxlength="32" required></div><div class="field"><label>نام رله ۲</label><input name="relayName1" maxlength="32" required></div><div class="field"><label>نام رله ۳</label><input name="relayName2" maxlength="32" required></div><div class="field"><label>نام رله ۴</label><input name="relayName3" maxlength="32" required></div><div class="field"><label>نام رله ۵</label><input name="relayName4" maxlength="32" required></div><div class="field"><label>نام رله ۶</label><input name="relayName5" maxlength="32" required></div><div class="field"><label>نام رله ۷</label><input name="relayName6" maxlength="32" required></div><div class="field"><label>نام رله ۸</label><input name="relayName7" maxlength="32" required></div><button class="primary" type="submit">ذخیره نام رله‌ها</button></form><p class="note">PCF8574 با آدرس 0x20، باس مستقل GPIO16 و GPIO17، خروجی active-low.</p></article>
+     <article class="card"><h2>نام‌گذاری ۸ رله</h2><form id="relaynames" class="formrow"><div class="field"><label>نام رله ۱</label><input name="relayName0" maxlength="32" required></div><div class="field"><label>نام رله ۲</label><input name="relayName1" maxlength="32" required></div><div class="field"><label>نام رله ۳</label><input name="relayName2" maxlength="32" required></div><div class="field"><label>نام رله ۴</label><input name="relayName3" maxlength="32" required></div><div class="field"><label>نام رله ۵</label><input name="relayName4" maxlength="32" required></div><div class="field"><label>نام رله ۶</label><input name="relayName5" maxlength="32" required></div><div class="field"><label>نام رله ۷</label><input name="relayName6" maxlength="32" required></div><div class="field"><label>نام رله ۸</label><input name="relayName7" maxlength="32" required></div><button class="primary" type="submit">ذخیره نام رله‌ها</button></form><p class="note">PCF8574 با آدرس 0x20، باس مستقل GPIO16 و GPIO17، خروجی active-low.</p><h3>گروه‌بندی رله‌ها</h3><p class="note">رله‌های هم‌گروه با روشن یا خاموش‌شدن هر عضو، هم‌زمان تغییر وضعیت می‌دهند. بدون گروه یعنی کنترل مستقل.</p><form id="relaygroups" class="formrow"><div class="field"><label>رله 1</label><select name="relayGroup0"><option value="0">بدون گروه</option><option value="1">گروه ۱</option><option value="2">گروه ۲</option><option value="3">گروه ۳</option><option value="4">گروه ۴</option></select></div><div class="field"><label>رله 2</label><select name="relayGroup1"><option value="0">بدون گروه</option><option value="1">گروه ۱</option><option value="2">گروه ۲</option><option value="3">گروه ۳</option><option value="4">گروه ۴</option></select></div><div class="field"><label>رله 3</label><select name="relayGroup2"><option value="0">بدون گروه</option><option value="1">گروه ۱</option><option value="2">گروه ۲</option><option value="3">گروه ۳</option><option value="4">گروه ۴</option></select></div><div class="field"><label>رله 4</label><select name="relayGroup3"><option value="0">بدون گروه</option><option value="1">گروه ۱</option><option value="2">گروه ۲</option><option value="3">گروه ۳</option><option value="4">گروه ۴</option></select></div><div class="field"><label>رله 5</label><select name="relayGroup4"><option value="0">بدون گروه</option><option value="1">گروه ۱</option><option value="2">گروه ۲</option><option value="3">گروه ۳</option><option value="4">گروه ۴</option></select></div><div class="field"><label>رله 6</label><select name="relayGroup5"><option value="0">بدون گروه</option><option value="1">گروه ۱</option><option value="2">گروه ۲</option><option value="3">گروه ۳</option><option value="4">گروه ۴</option></select></div><div class="field"><label>رله 7</label><select name="relayGroup6"><option value="0">بدون گروه</option><option value="1">گروه ۱</option><option value="2">گروه ۲</option><option value="3">گروه ۳</option><option value="4">گروه ۴</option></select></div><div class="field"><label>رله 8</label><select name="relayGroup7"><option value="0">بدون گروه</option><option value="1">گروه ۱</option><option value="2">گروه ۲</option><option value="3">گروه ۳</option><option value="4">گروه ۴</option></select></div><button class="primary" type="submit">ذخیره گروه‌بندی رله‌ها</button></form></article>
     <article class="card"><h2>تنظیمات نمایشگر</h2><p class="note">ذخیره در حافظه داخلی ESP32؛ خاموشی بر اساس آخرین حرکت معتبر جوی‌استیک است.</p>
 <div class="formrow">
 <div class="field"><label for="dispMode">خاموش‌شدن خودکار</label><select id="dispMode"><option value="0">همیشه روشن</option><option value="1">خاموش‌شدن خودکار</option></select></div>
@@ -2007,14 +2015,14 @@ async function status(){try{const r=await req('/api/status');if(!r.ok)throw Erro
 async function loadTime(){try{const r=await req('/api/time');tmOK=r.ok;TM=r.ok?await r.json():null;deviceClockSyncMs=TM?performance.now():0}catch(e){tmOK=false;TM=null;deviceClockSyncMs=0}updateHeaderClock();if(page==='home')renderHome()}
 function mmss(ms){ms=Math.max(0,Math.floor((Number(ms)||0)/1000));return String(Math.floor(ms/60)).padStart(2,'0')+':'+String(ms%60).padStart(2,'0')}
 function setVolTint(el){if(!el)return;el.style.background='linear-gradient(90deg,#319b65 0%,#319b65 50%,#e69a2d 50%,#e69a2d 83.333%,#cf4545 83.333%,#cf4545 100%)'}
-async function setWebVolume(value){value=Math.max(0,Math.min(120,Number(value)||0));try{let r=await req('/volume?v='+value);if(r.status===409){if(!confirm('بلندی صدا از ۱۰۰٪ بیشتر می‌شود. افزایش صدا ممکن است به بلندگو آسیب بزند. ادامه می‌دهید؟')){await status();if(S){if($('#vol'))$('#vol').value=S.volume;if($('#pvol'))$('#pvol').value=S.volume;}return false;}r=await req('/volume?v='+value+'&confirm=1')}if(!r.ok)throw Error('volume');await status();return true}catch(_){toast('تغییر بلندی صدا ناموفق بود',true);return false}}
+async function setWebVolume(value){value=Math.max(0,Math.min(380,Number(value)||0));try{let r=await req('/volume?v='+value);if(r.status===409){if(!confirm('بلندی صدا از ۱۰۰٪ بیشتر می‌شود. افزایش صدا ممکن است به بلندگو آسیب بزند. ادامه می‌دهید؟')){await status();if(S){if($('#vol'))$('#vol').value=S.volume;if($('#pvol'))$('#pvol').value=S.volume;}return false;}r=await req('/volume?v='+value+'&confirm=1')}if(!r.ok)throw Error('volume');await status();return true}catch(_){toast('تغییر بلندی صدا ناموفق بود',true);return false}}
 function renderHome(){const ok=!!S;const gp=$('#globalPlayPause');if(gp){gp.textContent=ok&&S.playing?'Ⅱ':'▶';gp.setAttribute('aria-label',ok&&S.playing?'مکث موسیقی':'پخش موسیقی');gp.title=ok&&S.playing?'مکث':'پخش'}if(ok){const dur=Number(S.durationMs)||0,pos=Number(S.positionMs)||0;const bar=$('#homeSeekbar');if(bar&&document.activeElement!==bar)bar.value=dur?Math.min(100,Math.round(pos*100/dur)):0;const tm=$('#homePtime');if(tm)tm.textContent=mmss(pos)+' / '+mmss(dur);const sp=$('#homeSpeed');if(sp)sp.textContent=(Number(S.speed)||1)+'×';const relayMask=Number(S.relayMask)||0;$$('#quickRelays button[data-quick-relay]').forEach(b=>{const active=(relayMask&(1<<Number(b.dataset.quickRelay)))!==0;b.classList.toggle('on',active);b.setAttribute('aria-pressed',active?'true':'false')})}if($('#seekbar')&&ok){const dur=Number(S.durationMs)||0,pos=Number(S.positionMs)||0;if(document.activeElement!==$('#seekbar'))$('#seekbar').value=dur?Math.min(100,Math.round(pos*100/dur)):0;$('#ptime').textContent=mmss(pos)+' / '+mmss(dur)}if($('#eqLock'))$('#eqLock').checked=window.eqLocked!==false;if($('#eqbass')&&ok){if(document.activeElement!==$('#eqbass'))$('#eqbass').value=S.bass||0;if(document.activeElement!==$('#eqmid'))$('#eqmid').value=S.mid||0;if(document.activeElement!==$('#eqtreble'))$('#eqtreble').value=S.treble||0;$('#eqbv').textContent=($('#eqbass').value>0?'+':'')+$('#eqbass').value+' dB';$('#eqmv').textContent=($('#eqmid').value>0?'+':'')+$('#eqmid').value+' dB';$('#eqtv').textContent=($('#eqtreble').value>0?'+':'')+$('#eqtreble').value+' dB'}$('#trk').textContent=ok?(S.track||'هیچ ترکی پخش نمی‌شود'):'—';$('#st').textContent=ok?(S.playing?'در حال پخش':S.paused?'در مکث':'متوقف'):'وضعیت نامشخص';if($('#ptrk'))$('#ptrk').textContent=ok?(S.track||'موسیقی انتخاب نشده'):'—';const playingNow=!!(ok&&S.playing&&!S.paused);const iconPath=playingNow?'M6 4h4v16H6z M14 4h4v16h-4z':'M7 4 20 12 7 20z';const ti=$('#transportIcon');if(ti)ti.innerHTML='<path d="'+iconPath+'"/>';const globalBtn=$('#globalPlayPause');if(globalBtn){globalBtn.textContent=playingNow?'Ⅱ':'▶';globalBtn.setAttribute('aria-label',playingNow?'مکث موسیقی':'پخش موسیقی');globalBtn.title=playingNow?'مکث موسیقی':'پخش موسیقی'}const ti2=$('.transportIcon2');if(ti2)ti2.innerHTML='<path d="'+iconPath+'"/>';if(ok&&S.track){const key=S.trackPath||S.track;if(window.coverKey!==key){window.coverKey=key;['coverArt','playerCoverArt'].forEach(id=>{const im=$('#'+id);if(im){im.onload=()=>{im.hidden=false;im.parentElement.classList.remove('no-cover')};im.onerror=()=>{im.hidden=true;im.parentElement.classList.add('no-cover')};im.hidden=false;im.parentElement.classList.remove('no-cover');im.src='/cover?v='+Date.now()}})}}else{window.coverKey='';['coverArt','playerCoverArt'].forEach(id=>{const im=$('#'+id);if(im){im.hidden=true;im.parentElement.classList.add('no-cover')}})}if($('#pst'))$('#pst').textContent=ok?(S.playing?'در حال پخش':S.paused?'در مکث':'متوقف'):'وضعیت نامشخص';if($('#pvol')&&ok&&document.activeElement!==$('#pvol'))$('#pvol').value=S.volume;if($('#pvv'))$('#pvv').textContent=ok?fa(S.volume)+'٪':'—';$$('#modes button').forEach((b,i)=>b.classList.toggle('on',ok&&S.mode===i));if(ok&&document.activeElement!==$('#vol'))$('#vol').value=S.volume;$('#vv').textContent=ok?fa(S.volume)+'٪':'—';if($('#pvol'))setVolTint($('#pvol'));if($('#vol'))setVolTint($('#vol'));$$('.ctl button,#modes button,#vol').forEach(b=>b.disabled=!ok);applySectionLocks();const dl=$('#sys');dl.replaceChildren();const row=(k,v)=>dl.append(h('dt',{},k),h('dd',{},v));row('اتصال',$('#conn').textContent);if(ok){row('پوشه فعال',S.folder||'/');row('تعداد فایل‌های صوتی',fa(S.count||0));row('کارت حافظه',S.sdTotal!=null?`${fa(S.sdUsed)} از ${fa(S.sdTotal)} مگابایت`:'اطلاعات ظرفیت موجود نیست');if(S.upload)row('بارگذاری','در حال انجام')}row('ساعت و تاریخ',tmText())}
 async function act(path){try{const r=await req(path);if(!r.ok)throw Error('request');await status();if(/^\/(play|next|prev|playfile)/.test(path)&&S&&!S.playing&&!S.paused)toast('پخش آغاز نشد؛ فایل یا فهرست پخش را بررسی کنید',true)}catch(e){toast('درخواست ناموفق بود؛ ارتباط ESP32 را بررسی کنید',true)}}
 $$('.ctl button').forEach(b=>b.addEventListener('click',()=>act(b.dataset.a)));
 if($('#pvol')){$('#pvol').addEventListener('change',async e=>{await setWebVolume(e.target.value)})}
 $$('#modes button').forEach(b=>b.addEventListener('click',()=>act('/mode?m='+b.dataset.m)));
 $('#vol').addEventListener('input',e=>{$('#vv').textContent=fa(e.target.value)+'٪';setVolTint(e.target)});if($('#pvol'))$('#pvol').addEventListener('input',e=>setVolTint(e.target));
-$('#vol').addEventListener('change',async e=>{const v=Math.min(120,Math.max(0,+e.target.value));await setWebVolume(v);if(S&&S.volume!==v)toast('مقدار اعمال‌شده: '+fa(S.volume)+'٪',true)});
+$('#vol').addEventListener('change',async e=>{const v=Math.min(380,Math.max(0,+e.target.value));await setWebVolume(v);if(S&&S.volume!==v)toast('مقدار اعمال‌شده: '+fa(S.volume)+'٪',true)});
 function fmt(b){return b==null?'':b<1024?fa(b)+' B':b<1048576?fa(Math.round(b/1024))+' KB':fa((b/1048576).toFixed(1))+' MB'}
 function full(n){return (F==='/'?'':F)+'/'+n}
 async function fileOp(url){try{const r=await req(url);if(!r.ok)throw Error(await r.text());await loadFiles(F);toast('عملیات فایل انجام شد')}catch(e){toast('عملیات انجام نشد: '+(e.message||'خطا'),true)}}function GenDownload(path){location.href='/download?path='+encodeURIComponent(path)}
@@ -2029,13 +2037,15 @@ $('#new-folder').addEventListener('click',async()=>{const name=prompt('نام پ
 function sendUploadChunk(blob,name,offset,total){return new Promise((resolve,reject)=>{const fd=new FormData();fd.append('file',blob,name);const x=new XMLHttpRequest();x.open('POST','/upload?offset='+offset+'&total='+total+'&chunk='+blob.size);x.timeout=240000;x.onload=()=>{if(x.status>=200&&x.status<300)resolve();else reject(Error('HTTP '+x.status))};x.onerror=()=>reject(Error('network'));x.ontimeout=()=>reject(Error('timeout'));x.send(fd)})}
 $('#up').addEventListener('submit',async e=>{e.preventDefault();const f=$('#upf').files[0];if(!f||busy)return;if(!/\.mp3$/i.test(f.name)){toast('فقط فایل MP3 پشتیبانی می‌شود',true);return}const pr=$('#prog'),chunkSize=16384;busy=true;pr.hidden=false;pr.value=0;let committed=false;try{for(let offset=0;offset<f.size;offset+=chunkSize){const blob=f.slice(offset,Math.min(f.size,offset+chunkSize));await sendUploadChunk(blob,f.name,offset,f.size);pr.value=Math.round((offset+blob.size)*100/f.size)}const finish=await fetch('/upload-finish?total='+f.size,{method:'POST',cache:'no-store'});if(!finish.ok)throw Error('finish '+finish.status);committed=true;await loadFiles(F);const ok=CUR.some(i=>i.n===f.name);toast(ok?'بارگذاری انجام شد':'فایل روی کارت تأیید نشد؛ نام یا فضای کارت را بررسی کنید',!ok);$('#up').reset()}catch(err){try{await fetch('/upload-cancel',{method:'POST',cache:'no-store'})}catch(_){}toast('بارگذاری کامل نشد؛ '+(err.message||'خطا'),true)}finally{busy=false;pr.hidden=true;if(!committed)pr.value=0}});
 function renderQuickRelays(){const box=$('#quickRelays');if(!box)return;box.replaceChildren();const mask=Number(S&&S.relayMask)||0;RELAY_NAMES.forEach((name,i)=>{const b=h('button',{type:'button',class:(mask&(1<<i))?'on':'',title:name,'aria-pressed':(mask&(1<<i))?'true':'false','data-quick-relay':String(i)},name);box.append(b)})}
-async function loadRelayNames(){try{const r=await req('/api/relay-names');if(!r.ok)throw Error();const names=await r.json();RELAY_NAMES=Array.from({length:8},(_,i)=>names[i]||('رله '+(i+1)));$$('#relaynames input').forEach((el,i)=>el.value=RELAY_NAMES[i]);RELAY_NAMES.forEach((name,i)=>{const label=$('#relayLabel'+i);if(label)label.textContent=name});renderQuickRelays()}catch(e){renderQuickRelays()}}
+async function loadRelayNames(){try{const r=await req('/api/relay-names');if(!r.ok)throw Error();const names=await r.json();RELAY_NAMES=Array.from({length:8},(_,i)=>names[i]||('رله '+(i+1)));$('#relaynames input').forEach((el,i)=>el.value=RELAY_NAMES[i]);RELAY_NAMES.forEach((name,i)=>{const label=$('#relayLabel'+i);if(label)label.textContent=name});renderQuickRelays()}catch(e){renderQuickRelays()}}
+async function loadRelayGroups(){try{const r=await req('/api/relay-groups');if(!r.ok)throw Error();const g=await r.json();$('#relaygroups select').forEach((el,i)=>el.value=String(g[i]||0))}catch(e){toast('خواندن گروه‌بندی رله‌ها ناموفق بود',true)}}
 document.addEventListener('click',e=>{document.querySelectorAll('details[open]').forEach(d=>{if(!d.contains(e.target))d.open=false});const opened=e.target.closest('details');if(opened&&opened.open)document.querySelectorAll('details[open]').forEach(d=>{if(d!==opened)d.open=false})});
 async function loadAlarms(){try{const r=await req('/api/alarms');alOK=r.ok;AL=r.ok?await r.json():[]}catch(e){alOK=false;AL=[]}const b=$('#alban');b.textContent=alOK?'زمان‌بند فعال است.':'خطا در دریافت زمان‌بند';const box=$('#allist');box.replaceChildren();if(!AL.length){box.append(h('div',{class:'empty'},'هنوز زنگی ثبت نشده است.'));return}for(const a of AL){const info=`${a.date||a.schedule||'برنامه تکرارشونده'} · ${a.file||'بدون فایل صوتی'}${a.relayMask?' · رله تا '+(a.endTime||'—'):''} · تکرار ${a.repeat||1}`;const menu=h('details',{class:'alarm-menu'},h('summary',{'aria-label':'گزینه‌های زنگ'},'⋮'),h('div',{class:'alarm-actions'},h('button',{onclick:()=>{menu.open=false;const f=$('#alarmform');f.elements.alarmName.value=a.name;f.elements.alarmTime.value=a.time;f.elements.alarmFile.value=a.file||'';f.elements.relayEndTime.value=a.endTime||'';f.elements.alarmRepeat.value=a.repeat||1;f.elements.alarmGain.value=Math.round((Number(a.gain)||0)*100);f.elements.alarmEnabled.checked=!!a.enabled;f.elements.schedule.value=a.date?'once':(Number(a.days)===127?'daily':Number(a.days)===31?'workdays':Number(a.days)===96?'weekend':'custom');f.elements.alarmDate.value=a.date||'';for(let i=0;i<8;i++)f.elements['r'+i].checked=(Number(a.relayMask||0)&(1<<i))!==0;for(let i=0;i<7;i++)f.elements['d'+i].checked=(Number(a.days||0)&(1<<i))!==0;$('#datefield').hidden=f.elements.schedule.value!=='once';$('#customdays').hidden=f.elements.schedule.value!=='custom';let hid=f.querySelector('[name=editId]');if(!hid){hid=h('input',{type:'hidden',name:'editId'});f.append(hid)}hid.value=a.id;f.querySelector('button[type=submit]').textContent='ذخیره ویرایش';location.hash='#alarms';f.scrollIntoView({behavior:'smooth'});}},'ویرایش'),h('button',{onclick:async()=>{menu.open=false;const n=prompt('نام جدید زنگ:',a.name);if(n&&n.trim()){const r=await req('/alarm/rename',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'id='+encodeURIComponent(a.id)+'&name='+encodeURIComponent(n.trim())});if(!r.ok)toast('تغییر نام زنگ انجام نشد',true);await loadAlarms()}}},'تغییر نام'),h('button',{onclick:async()=>{menu.open=false;const r=await req('/alarm/toggle',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'id='+encodeURIComponent(a.id)});if(!r.ok)toast('تغییر وضعیت زنگ انجام نشد',true);await loadAlarms()}},a.enabled?'خاموش‌کردن':'روشن‌کردن'),h('button',{class:'danger',onclick:async()=>{menu.open=false;if(confirm('زنگ حذف شود؟')){const r=await req('/alarm/delete',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'id='+encodeURIComponent(a.id)});if(!r.ok)toast('حذف زنگ انجام نشد',true);await loadAlarms()}}},'حذف')));const row=h('div',{class:'item'},h('span',{class:'nm'},`${a.name}`,h('small',{},`${a.date||a.schedule||''} · ساعت ${a.time} · ${info}`)),h('span',{class:'pill '+(a.enabled?'ok':'bad')},a.enabled?'فعال':'خاموش'),menu);row.dataset.alarmId=String(a.id);box.append(row)}}
 $('#schedule').addEventListener('change',()=>{$('#datefield').hidden=$('#schedule').value!=='once';$('#customdays').hidden=$('#schedule').value!=='custom'});
 if($('#clockdt')&&!$('#clockdt').value){const d=new Date();const z=n=>String(n).padStart(2,'0');$('#clockdt').value=d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate())+'T'+z(d.getHours())+':'+z(d.getMinutes())}
 $('#clockform').addEventListener('submit',async e=>{e.preventDefault();const body=new URLSearchParams(new FormData(e.target));try{const r=await req('/clock',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body});if(!r.ok)throw Error();toast('ساعت دستگاه تنظیم شد');await loadTime();await loadAlarms()}catch(_){toast('تنظیم ساعت ناموفق بود',true)}});
 $('#relaynames').addEventListener('submit',async e=>{e.preventDefault();const body=new URLSearchParams(new FormData(e.target));try{const r=await req('/relay/names',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body});if(!r.ok)throw Error();toast('نام رله‌ها ذخیره شد')}catch(_){toast('ذخیره نام رله‌ها ناموفق بود',true)}});
+$('#relaygroups').addEventListener('submit',async e=>{e.preventDefault();const body=new URLSearchParams(new FormData(e.target));try{const r=await req('/relay/groups',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body});if(!r.ok)throw Error();toast('گروه‌بندی رله‌ها ذخیره شد')}catch(_){toast('ذخیره گروه‌بندی رله‌ها ناموفق بود',true)}});
 $('#alarmform').addEventListener('submit',async e=>{e.preventDefault();const fd=new FormData(e.target);const editId=fd.get('editId');if(editId)fd.set('id',editId);const body=new URLSearchParams(fd);try{const r=await req(editId?'/alarm/edit':'/alarm/add',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body});if(!r.ok)throw Error();toast(editId?'تغییرات زنگ ذخیره شد':'زنگ ذخیره شد');e.target.reset();const hid=e.target.querySelector('[name=editId]');if(hid)hid.remove();e.target.querySelector('button[type=submit]').textContent='ذخیره زنگ';await loadAlarms();}catch(_){toast('ذخیره زنگ ناموفق بود',true)}});
 async function loadAlarmFiles(){try{const r=await req('/api/mp3');if(!r.ok)throw Error();const files=await r.json(),s=$('#alarmFile');s.replaceChildren(h('option',{value:''},'بدون فایل صوتی'));for(const f of files)s.append(h('option',{value:f},f))}catch(_){$('#alarmFile').replaceChildren(h('option',{value:''},'فهرست فایل ناموفق'))}}
 async function renderToday(){await Promise.all([loadTime(),loadAlarms()]);$('#tdate').textContent=tmText();const b=$('#tlist');b.replaceChildren();if(!TM||!alOK){b.append(h('div',{class:'banner'},'برای نمایش برنامه امروز، فریمور باید ساعت واقعی و APIهای /api/time و /api/alarms را ارائه کند. در نسخه فعلی برنامه نمونه ساخته نمی‌شود.'));return}const hm=('0'+TM.h).slice(-2)+':'+('0'+TM.i).slice(-2),ds=`${TM.y}-${('0'+TM.m).slice(-2)}-${('0'+TM.d).slice(-2)}`;const t=AL.filter(a=>a.date?a.date===ds:(Number(a.days||0)&(1<<TM.dow))!==0).sort((a,b)=>a.time.localeCompare(b.time));if(!t.length)b.append(h('div',{class:'empty'},'امروز برنامه‌ای ثبت نشده است.'));t.forEach(a=>{const menu=h('details',{class:'alarm-menu'},h('summary',{'aria-label':'گزینه‌های برنامه'},'⋮'),h('div',{class:'alarm-actions'},h('button',{onclick:async()=>{menu.open=false;location.hash='#alarms';await loadAlarms();const target=document.querySelector('[data-alarm-id="'+a.id+'"]');if(target){target.scrollIntoView({behavior:'smooth',block:'center'});target.classList.add('focus-alarm');setTimeout(()=>target.classList.remove('focus-alarm'),1800)}}},'برو به برنامه')));const row=h('div',{class:'item'},h('span',{class:'nm'},`${a.time} — ${a.name}`,h('small',{},a.file||'')),h('span',{class:'pill '+(a.enabled?'ok':'')},a.enabled?(a.time>hm?'پیش‌رو':'گذشته'):'غیرفعال'),menu);row.dataset.alarmId=String(a.id);b.append(row)})}
@@ -2367,7 +2377,7 @@ void handleMode()
 
 bool requestVolume(float gain)
 {
-  gain=constrain(gain,0.0f,1.2f);
+  gain=constrain(gain,0.0f,3.8f);
   float previous; portENTER_CRITICAL(&volumeTargetMux); previous=joystickVolumeTarget; joystickVolumeTarget=gain; portEXIT_CRITICAL(&volumeTargetMux);
   AudioCommand c={}; c.type=AC_SET_VOLUME; c.gain=gain;
   if(queueAudioCommand(c,10)) return true;
@@ -2375,12 +2385,7 @@ bool requestVolume(float gain)
   return false;
 }
 
-static bool requestPhysicalVolume(float gain){
-  gain=constrain(gain,0.0f,1.2f);
-  if(gain>1.0f&&!highVolumeConfirmed){startPhysicalConfirmation(1,gain);return false;}
-  if(gain<=1.0f)highVolumeConfirmed=false;
-  return requestVolume(gain);
-}
+static bool requestPhysicalVolume(float gain){return requestVolume(constrain(gain,0.0f,3.8f));}
 
 void handleVolume()
 {
@@ -2394,8 +2399,8 @@ void handleVolume()
 
   int value = webServer.arg("v").toInt();
 
-  value = constrain(value, 0, 120);
-  if(value>100 && (!webServer.hasArg("confirm") || webServer.arg("confirm")!="1")){
+  value = constrain(value, 0, 380);
+  if(false){
     webServer.send(409,"application/json","{\"ok\":false,\"confirm\":true,\"value\":"+String(value)+"}");
     return;
   }
@@ -2957,7 +2962,7 @@ void handleAlarmAdd()
   else if(schedule=="once"){a.daysMask=0;if(!validDateString(a.date)){Serial.println("[ALARM] Invalid one-time date");webNotice="Choose a valid date for a one-time alarm.";redirectHome();return;}}
   else {webNotice="Invalid alarm schedule.";redirectHome();return;}
   a.repeatCount=(uint8_t)webServer.arg("alarmRepeat").toInt();
-  float gainPercent=webServer.arg("alarmGain").toFloat(); if(!isfinite(gainPercent))gainPercent=0; gainPercent=constrain(gainPercent,0.0f,120.0f); a.gain=gainPercent/100.0f;
+  float gainPercent=webServer.arg("alarmGain").toFloat(); if(!isfinite(gainPercent))gainPercent=0; gainPercent=constrain(gainPercent,0.0f,380.0f); a.gain=gainPercent/100.0f;
   a.enabled=webServer.hasArg("alarmEnabled");
   if(!editing)a.lastFired="";
 
@@ -3429,6 +3434,7 @@ void handleAlarmRenameLocked()
 
 void handleAlarmToggleLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleAlarmToggle();if(sdMutex)xSemaphoreGive(sdMutex);}
 void handleRelayNamesPostLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleRelayNamesPost();if(sdMutex)xSemaphoreGive(sdMutex);}
+void handleRelayGroupsPostLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleRelayGroupsPost();if(sdMutex)xSemaphoreGive(sdMutex);}
 void handleDownloadLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleDownload();if(sdMutex)xSemaphoreGive(sdMutex);}
 void handleRenameLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleRename();if(sdMutex)xSemaphoreGive(sdMutex);}
 void handleCopyLocked(){if(sdMutex)xSemaphoreTake(sdMutex,portMAX_DELAY);handleCopy();if(sdMutex)xSemaphoreGive(sdMutex);}
@@ -3545,6 +3551,7 @@ void setupWebServer()
   webServer.on("/api/time", HTTP_POST, [](){if(!needPermission(SEC_PERM_SETTINGS))return;handleApiTime();});
   webServer.on("/api/alarms", HTTP_GET, [](){if(!needPermission(SEC_PERM_ALARMS))return;handleApiAlarms();});
   webServer.on("/api/relay-names", HTTP_GET, [](){if(!needPermission(SEC_PERM_RELAYS))return;handleApiRelayNames();});
+  webServer.on("/api/relay-groups", HTTP_GET, [](){if(!needPermission(SEC_PERM_RELAYS))return;handleApiRelayGroups();});
   webServer.on("/api/mp3", HTTP_GET, [](){if(!needPermission(SEC_PERM_FILE_READ))return;handleApiMp3();});
   webServer.on("/api/all-files", HTTP_GET, [](){if(!needPermission(SEC_PERM_FILE_READ))return;handleApiAllFilesLocked();});
   webServer.on("/clock", HTTP_POST, [](){if(!needPermission(SEC_PERM_SETTINGS))return;handleClockPost();});
@@ -3559,6 +3566,7 @@ void setupWebServer()
   webServer.on("/api/list", HTTP_GET, [](){if(!needPermission(SEC_PERM_FILE_READ))return;handleApiList();});
   webServer.on("/cover", HTTP_GET, handleCoverArtLocked);
   webServer.on("/relay/names", HTTP_POST, [](){if(!needPermission(SEC_PERM_RELAYS))return;handleRelayNamesPostLocked();});
+  webServer.on("/relay/groups", HTTP_POST, [](){if(!needPermission(SEC_PERM_RELAYS))return;handleRelayGroupsPostLocked();});
   webServer.on("/download", HTTP_GET, [](){if(!needPermission(SEC_PERM_FILE_READ))return;handleDownloadLocked();});
   webServer.on("/rename", HTTP_GET, [](){if(!needPermission(SEC_PERM_FILE_MANAGE))return;handleRenameLocked();});
   webServer.on("/copy", HTTP_GET, [](){if(!needPermission(SEC_PERM_FILE_MANAGE))return;handleCopyLocked();});
@@ -3818,7 +3826,7 @@ void drawMusicTftScreen(bool force=false){
   else if(progressPx<tftCachedProgress)tft.fillRect(x+9+progressPx,154,tftCachedProgress-progressPx,6,TFT_BLACK);
   tftCachedProgress=progressPx;
   uint32_t sec=pos/1000,durSec=dur/1000;if(sec!=tftCachedSecond||durSec!=tftCachedDurationSecond){tft.fillRect(x+7,164,52,13,TFT_BLACK);tft.fillRect(x+w-52,164,48,13,TFT_BLACK);tft.setTextSize(1);tft.setTextColor(TFT_LIGHTGREY,TFT_BLACK);tft.setCursor(x+8,166);tft.print(tftFormatTime(pos));tft.setCursor(x+w-48,166);tft.print(tftFormatTime(dur));tftCachedSecond=sec;tftCachedDurationSecond=durSec;}
-  int maxVolW=w-74;int volumePx=constrain((int)round(volumeGain/1.2f*maxVolW),0,maxVolW);
+  int maxVolW=w-74;int volumePx=constrain((int)round(volumeGain/3.8f*maxVolW),0,maxVolW);
   if(volumePx!=tftCachedVolumePixels){
     const uint16_t volumeColor=volumeGain>1.0f?padhanisSwap565(tft.color565(235,65,65)):(volumeGain>=0.60f?padhanisSwap565(tft.color565(245,155,35)):TFT_GREEN);
     tft.fillRect(x+61,185,maxVolW,7,TFT_BLACK);
@@ -4071,8 +4079,8 @@ void serviceTftUi(){
 
 void initializeAudioSubsystem(){
   Wire.begin(RTC_SDA,RTC_SCL);rtcAvailable=rtc.begin();
-  if(rtcAvailable){Serial.println("[RTC] DS3231 detected");if(!rtc.lostPower()){DateTime rt=rtc.now();setSystemClockFromDateTime(rt);clockValid=true;}else{clockValid=false;Serial.println("[RTC] Lost power; set date/time from Music tab");}}
-  else{clockValid=false;Serial.println("[RTC] DS3231 not detected; browser time is temporary");}
+  if(rtcAvailable){DateTime rt=rtc.now();if(rt.isValid()&&rt.year()>=2024&&rt.year()<=2099&&!rtc.lostPower()){setSystemClockFromDateTime(rt);clockValid=true;Serial.printf("[RTC] DS3231 detected; %04d-%02d-%02d %02d:%02d:%02d\\n",rt.year(),rt.month(),rt.day(),rt.hour(),rt.minute(),rt.second());}else{clockValid=false;Serial.println("[RTC] Detected but clock invalid/lost power; set it from web panel");}}
+  else{clockValid=false;Serial.println("[RTC] DS3231 not detected; automatic reconnect enabled");}
   if(!sdReady)Serial.println("[AUDIO] SD unavailable; player disabled");else{loadAlarmsFromSD();loadEQSettings();}loadJoystickConfig();
 #if JOY_ENABLED
   pinMode(JOY_SW_PIN,INPUT_PULLUP);analogReadResolution(12);delay(60);uint32_t sx=0,sy=0;for(int i=0;i<24;i++){sx+=analogRead(JOY_X_PIN);sy+=analogRead(JOY_Y_PIN);delay(2);}joyCenterX=sx/24;joyCenterY=sy/24;loadJoyThresholdSettings();Serial.printf("[JOY] Calibrated X=%d Y=%d\n",joyCenterX,joyCenterY);
@@ -4087,7 +4095,7 @@ void selectJoystickAction(uint8_t action){
   AudioCommand c={};
   switch(action){
     case 0:case 1:{int base=currentIndex<0?0:currentIndex;int next=base;if(playlistCount>0){if(action==0)next=(base-1+playlistCount)%playlistCount;else next=(base+1)%playlistCount;c.type=AC_SELECT_INDEX;c.value=next;}else return;break;}
-    case 2:case 3:{float target;portENTER_CRITICAL(&volumeTargetMux);target=constrain(joystickVolumeTarget+(action==3?0.01f:-0.01f),0.0f,1.2f);portEXIT_CRITICAL(&volumeTargetMux);requestPhysicalVolume(target);return;}
+    case 2:case 3:{float target;portENTER_CRITICAL(&volumeTargetMux);target=constrain(joystickVolumeTarget+(action==3?0.01f:-0.01f),0.0f,3.8f);portEXIT_CRITICAL(&volumeTargetMux);requestPhysicalVolume(target);return;}
     case 4:c.type=AC_TOGGLE;break;case 5:c.type=AC_STOP;break;case 6:return;case 7:if(relayTftPage){relayTftPage=false;tftRelayFrameReady=false;tftMusicFrameReady=false;musicUiRedrawPending=true;}return;default:return;
   }
   if(!queueAudioCommand(c))Serial.println("[JOY] Audio command queue full");
@@ -4095,13 +4103,15 @@ void selectJoystickAction(uint8_t action){
 void queueRelayToggle(uint8_t idx){
   if(idx>=8)return;
   const uint8_t bit=(uint8_t)(1U<<idx);
+  uint8_t members=bit;
+  if(relayGroupId[idx])for(uint8_t i=0;i<8;i++)if(relayGroupId[i]==relayGroupId[idx])members|=(uint8_t)(1U<<i);
   uint8_t mask=(uint8_t)manualRelayMask;
   uint8_t over=(uint8_t)manualRelayOverrideMask;
   // If this relay was already manually overridden, toggle that pending manual
   // state. Otherwise start from the actual output state (including schedules).
-  const bool state=(over&bit)?((mask&bit)!=0):((relayEffectiveMask&bit)!=0);
-  mask=state?(uint8_t)(mask&~bit):(uint8_t)(mask|bit);
-  over=(uint8_t)(over|bit);
+  const bool state=(over&members)?((mask&members)==members):((relayEffectiveMask&members)==members);
+  mask=state?(uint8_t)(mask&~members):(uint8_t)(mask|members);
+  over=(uint8_t)(over|members);
   manualRelayMask=mask;
   manualRelayOverrideMask=over;
   Serial.printf("[JOY] Relay %u toggle queued -> %s (manual=0x%02X override=0x%02X)\n",
@@ -4202,7 +4212,7 @@ void processJoystick(){
         if(now-joyVolumeHoldSinceMs>=JOY_VOLUME_HOLD_DELAY_MS&&
            (!joyVolumeRepeatMs||now-joyVolumeRepeatMs>=repeatMs)){
           float target;portENTER_CRITICAL(&volumeTargetMux);
-          target=constrain(joystickVolumeTarget+(action==3?JOY_VOLUME_STEP:-JOY_VOLUME_STEP),0.0f,1.2f);
+          target=constrain(joystickVolumeTarget+(action==3?JOY_VOLUME_STEP:-JOY_VOLUME_STEP),0.0f,3.8f);
           portEXIT_CRITICAL(&volumeTargetMux);
           requestPhysicalVolume(target);
           joyVolumeRepeatMs=now;
@@ -4295,13 +4305,13 @@ void processAudioCommands()
         else if(currentIndex>=0&&currentIndex<playlistCount)playCurrent();
         break;
       case AC_SET_VOLUME:
-        volumeGain=constrain(c.gain,0.0f,1.2f);
+        volumeGain=constrain(c.gain,0.0f,3.8f);
         portENTER_CRITICAL(&volumeTargetMux); joystickVolumeTarget=volumeGain; portEXIT_CRITICAL(&volumeTargetMux);
         if(audioOutput) audioOutput->SetGain(volumeGain);
         break;
       case AC_ALARM:
         if(uploadActive || !safePath(String(c.path)) || !isMP3(String(c.path)) || !SD.exists(String(c.path))) break;
-        volumeBeforeAlarm=volumeGain;volumeGain=constrain(c.gain,0.0f,1.2f);portENTER_CRITICAL(&volumeTargetMux);joystickVolumeTarget=volumeGain;portEXIT_CRITICAL(&volumeTargetMux);alarmPlaybackPath=String(c.path);
+        volumeBeforeAlarm=volumeGain;volumeGain=constrain(c.gain,0.0f,3.8f);portENTER_CRITICAL(&volumeTargetMux);joystickVolumeTarget=volumeGain;portEXIT_CRITICAL(&volumeTargetMux);alarmPlaybackPath=String(c.path);
         alarmRepeatsRemaining=c.repeats;activeAlarmId=(uint32_t)c.value;alarmPlaybackActive=true;
         Serial.printf("[ALARM] Firing id=%lu repeat=%u gain=%.2f\n",(unsigned long)activeAlarmId,(unsigned)alarmRepeatsRemaining,volumeGain);
         if(!startTrack(alarmPlaybackPath)){alarmPlaybackActive=false;alarmRepeatsRemaining=0;activeAlarmId=0;volumeGain=volumeBeforeAlarm;portENTER_CRITICAL(&volumeTargetMux);joystickVolumeTarget=volumeGain;portEXIT_CRITICAL(&volumeTargetMux);}
@@ -4370,6 +4380,14 @@ void webTask(void* parameter)
   }
 }
 
+static uint32_t lastPeripheralRetryMs=0;static bool sdRecoveryWasDown=false;
+void servicePeripheralRecovery(){const uint32_t now=millis();if(now-lastPeripheralRetryMs<3000UL)return;lastPeripheralRetryMs=now;
+if(!rtcAvailable){Wire.begin(RTC_SDA,RTC_SCL);if(rtc.begin()){rtcAvailable=true;Serial.println("[RTC] Reconnected; validating clock");}else{clockValid=false;Serial.println("[RTC] Not detected; retrying");}}
+if(rtcAvailable){DateTime rt=rtc.now();if(rt.isValid()&&rt.year()>=2024&&rt.year()<=2099){setSystemClockFromDateTime(rt);clockValid=true;}else{rtcAvailable=false;clockValid=false;Serial.println("[RTC] Read failed/invalid; reconnecting");}}
+if(uploadActive||playing||paused)return;if(sdMutex&&xSemaphoreTake(sdMutex,0)!=pdTRUE)return;bool restored=false;
+if(sdReady&&SD.cardType()==CARD_NONE){SD.end();sdReady=false;Serial.println("[SD] Card disconnected; retrying mount");}
+if(!sdReady){SD.end();bool ok=SD.begin(SD_CS,SPI,10000000);if(!ok||SD.cardType()==CARD_NONE){SD.end();ok=SD.begin(SD_CS,SPI);}if(ok&&SD.cardType()!=CARD_NONE){sdReady=true;sdTotalMiBCached=(uint32_t)(SD.totalBytes()/1048576ULL);sdUsedMiBCached=(uint32_t)(SD.usedBytes()/1048576ULL);currentFolder="/";loadAlarmsFromSD();loadEQSettings();loadRelayNames();loadRelayGroups();buildPlaylist();rebuildMp3PathsCache();if(playlistCount>0){currentIndex=0;currentTrack=playlist[0];}else{currentIndex=-1;currentTrack="";}musicUiRedrawPending=true;restored=true;Serial.printf("[SD] Reconnected; %d MP3 files found\\n",playlistCount);}else if(!sdRecoveryWasDown)Serial.println("[SD] Still unavailable; retrying every 3 seconds");}
+sdRecoveryWasDown=!sdReady;if(restored)Serial.println("[SD] Storage services restored");if(sdMutex)xSemaphoreGive(sdMutex);}
 void controlTask(void* parameter)
 {
   for(;;)
@@ -4402,13 +4420,7 @@ void controlTask(void* parameter)
       if(sdMutex)xSemaphoreGive(sdMutex);
     }
 
-    if(rtcAvailable&&millis()-lastRtcRefresh>60000)
-    {
-      lastRtcRefresh=millis();
-      DateTime rt=rtc.now();
-      setSystemClockFromDateTime(rt);
-      clockValid=true;
-    }
+    servicePeripheralRecovery();
     vTaskDelay(pdMS_TO_TICKS(1));
   }
 }
@@ -4493,7 +4505,7 @@ void setup()
   RelayWire.write((uint8_t)0xFF);
   if(RelayWire.endTransmission()==0){lastRelayOutput=0xFF;relayOutputKnown=true;}
   else Serial.println("[RELAY] PCF8574 not detected at 0x20");
-  if(sdReady) loadRelayNames();
+  if(sdReady){loadRelayNames();loadRelayGroups();}
   if(alarmMutex) xTaskCreatePinnedToCore(relaySchedulerTask,"relayScheduler",4096,nullptr,2,&relayTaskHandle,0);
 
   // ----------------------------------------------------------
