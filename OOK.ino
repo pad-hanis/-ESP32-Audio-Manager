@@ -3834,14 +3834,11 @@ void drawMusicTftScreen(bool force=false){
 }
 
 static void drawRelayCell(uint8_t i,uint8_t active){
-  int cols=4; int gap=4; int margin=2;
-   int cw=(TFT_UI_W-2*margin-(cols-1)*gap)/cols, ch=max(55,(TFT_UI_H-78)/2);
-   int col=i%4,row=i/4,x=TFT_UI_X+margin+col*(cw+gap),y=38+row*(ch+6);
+  const int x=TFT_UI_X+4,y=33+(int)i*27,cw=TFT_UI_W-8,ch=24;
   bool on=(active&(1U<<i))!=0,sel=(relayTftSelection==i);uint16_t bg=on?TFT_DARKGREEN:padhanisSwap565(0x4208);uint16_t edge=sel?TFT_YELLOW:on?TFT_GREEN:TFT_DARKGREY;
-  tft.fillRoundRect(x,y,cw,ch,7,bg);tft.drawRoundRect(x,y,cw,ch,7,edge);
-  tft.setTextColor(on?TFT_WHITE:TFT_LIGHTGREY,bg);tft.setTextSize(1);String n=relayNames[i];
-  for(int line=0;line<4;line++){int start=line*8;if(start>=n.length())break;String part=n.substring(start,min((int)n.length(),start+8));int tw=tft.textWidth(part);tft.setCursor(x+(cw-tw)/2,y+5+line*9);tft.print(part);}
-  tft.setTextSize(2);tft.setCursor(x+cw/2-10,y+53);tft.print(on?"ON":"OFF");
+  tft.fillRoundRect(x,y,cw,ch,4,bg);tft.drawRoundRect(x,y,cw,ch,4,edge);
+  tft.setTextColor(on?TFT_WHITE:TFT_LIGHTGREY,bg);tft.setTextSize(1);String n=relayNames[i];if(n.length()>24)n=n.substring(0,24);
+  tft.setCursor(x+8,y+8);tft.print(String(i+1)+". "+n);tft.setCursor(x+cw-34,y+8);tft.print(on?"ON":"OFF");
   tftCachedRelayState[i]=on?1:0;tftCachedRelayNames[i]=relayNames[i];
 }
 void drawRelayTftScreen(bool force=false){
@@ -4176,9 +4173,9 @@ void processJoystick(){
         const bool menuBack=(physicalMenuPage!=MENU_CLOSED&&physicalMenuPage!=MENU_CONFIRM)&&
           ((physicalBackDirection==1&&dir==2)||(physicalBackDirection==2&&dir==3)||
            (physicalBackDirection==3&&dir==-1)||(physicalBackDirection==4&&dir==1));
-        if(menuBack){
+        if(menuBack){const bool wasEditing=(physicalMenuPage==MENU_DISPLAY&&physicalMenuEditing);
           if(physicalMenuPage==MENU_DISPLAY){if(physicalMenuEditing){physicalMenuEditing=false;saveDisplaySettings();musicUiRedrawPending=true;}else saveDisplaySettings();}
-          if(physicalMenuPage==MENU_HOME)leavePhysicalMenu();
+          if(wasEditing){}else if(physicalMenuPage==MENU_HOME)leavePhysicalMenu();
           else{physicalMenuPage=MENU_HOME;physicalMenuSelection=0;musicUiRedrawPending=true;}
         } else if(physicalMenuPage!=MENU_CLOSED){
           if(dir==2||dir==3)physicalMenuMove(dir);else physicalMenuChange(dir);
@@ -4537,11 +4534,11 @@ void setup()
       WiFi.softAPIP()
     );
     Serial.println("[RECOVERY] Device-only credentials (USB serial):");
-    Serial.printf("[RECOVERY] Device AP MAC: %s\\n",WiFi.softAPmacAddress().c_str());
-    Serial.printf("[RECOVERY] Wi-Fi SSID: %s\\n",wifiSsid.c_str());
-    Serial.printf("[RECOVERY] Wi-Fi password: %s\\n",wifiPassword.c_str());
-    Serial.printf("[RECOVERY] Admin password: %s\\n",adminPassword.c_str());
-    Serial.printf("[RECOVERY] Web address: http://%s\\n",WiFi.softAPIP().toString().c_str());
+    Serial.printf("[RECOVERY] Device AP MAC: %s\n",WiFi.softAPmacAddress().c_str());
+    Serial.printf("[RECOVERY] Wi-Fi SSID: %s\n",wifiSsid.c_str());
+    Serial.printf("[RECOVERY] Wi-Fi password: %s\n",wifiPassword.c_str());
+    Serial.printf("[RECOVERY] Admin password: %s\n",adminPassword.c_str());
+    Serial.printf("[RECOVERY] Web address: http://%s\n",WiFi.softAPIP().toString().c_str());
   }
   else
   {
