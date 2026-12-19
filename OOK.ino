@@ -4188,7 +4188,7 @@ void processJoystick(){
           musicUiRedrawPending=true;
         } else {
           const int gi=(dir==2?0:1);
-          const uint8_t action=actionMap[gi];
+          const uint8_t action=(dir==2)?actionMap[0]:(dir==3)?actionMap[1]:255;
           selectJoystickAction(action);
           joyVolumeHoldSinceMs=(action==2||action==3)?now:0;
           joyVolumeRepeatMs=0;
