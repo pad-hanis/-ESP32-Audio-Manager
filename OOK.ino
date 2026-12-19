@@ -3822,17 +3822,20 @@ void drawMusicTftScreen(bool force=false){
 }
 
 static void drawRelayCell(uint8_t i,uint8_t active){
-  const int x=TFT_UI_X+4,y=33+(int)i*27,cw=TFT_UI_W-8,ch=24;
+  int cols=4; int gap=4; int margin=2;
+   int cw=(TFT_UI_W-2*margin-(cols-1)*gap)/cols, ch=max(55,(TFT_UI_H-78)/2);
+   int col=i%4,row=i/4,x=TFT_UI_X+margin+col*(cw+gap),y=38+row*(ch+6);
   bool on=(active&(1U<<i))!=0,sel=(relayTftSelection==i);uint16_t bg=on?TFT_DARKGREEN:padhanisSwap565(0x4208);uint16_t edge=sel?TFT_YELLOW:on?TFT_GREEN:TFT_DARKGREY;
-  tft.fillRoundRect(x,y,cw,ch,4,bg);tft.drawRoundRect(x,y,cw,ch,4,edge);
-  tft.setTextColor(on?TFT_WHITE:TFT_LIGHTGREY,bg);tft.setTextSize(1);String n=relayNames[i];if(n.length()>24)n=n.substring(0,24);
-  tft.setCursor(x+8,y+8);tft.print(String(i+1)+". "+n);tft.setCursor(x+cw-34,y+8);tft.print(on?"ON":"OFF");
+  tft.fillRoundRect(x,y,cw,ch,7,bg);tft.drawRoundRect(x,y,cw,ch,7,edge);
+  tft.setTextColor(on?TFT_WHITE:TFT_LIGHTGREY,bg);tft.setTextSize(1);String n=relayNames[i];
+  for(int line=0;line<4;line++){int start=line*8;if(start>=n.length())break;String part=n.substring(start,min((int)n.length(),start+8));int tw=tft.textWidth(part);tft.setCursor(x+(cw-tw)/2,y+5+line*9);tft.print(part);}
+  tft.setTextSize(2);tft.setCursor(x+cw/2-10,y+53);tft.print(on?"ON":"OFF");
   tftCachedRelayState[i]=on?1:0;tftCachedRelayNames[i]=relayNames[i];
 }
 void drawRelayTftScreen(bool force=false){
   uint32_t now=millis();if(!force&&tftRelayFrameReady&&now-musicUiLastDraw<50)return;musicUiLastDraw=now;
   uint8_t active=(uint8_t)relayEffectiveMask;
-  if(force||!tftRelayFrameReady){tft.fillScreen(TFT_BLACK);int headerX=max(0,TFT_UI_X-55),headerW=min((int)tft.width()-headerX,TFT_UI_W+85);tft.fillRect(headerX,0,headerW,28,deviceHeader565);tft.setTextColor(deviceBrandText565,deviceHeader565);tft.setTextSize(2);{const char* h="RELAYS";int tw=tft.textWidth(h);int titleX=headerX+(headerW-tw)/2;tft.setCursor(titleX,6);tft.print(h);}tft.setTextSize(1);tft.setTextColor(TFT_CYAN,TFT_BLACK);tft.setCursor(TFT_UI_X+5,TFT_UI_H-12);tft.print("UP/DOWN: SELECT  CLICK: TOGGLE");tftRelayFrameReady=true;tftCachedRelaySelection=-1;for(int i=0;i<8;i++){tftCachedRelayState[i]=-1;tftCachedRelayNames[i]="";}}
+  if(force||!tftRelayFrameReady){tft.fillScreen(TFT_BLACK);int headerX=max(0,TFT_UI_X-55),headerW=min((int)tft.width()-headerX,TFT_UI_W+85);tft.fillRect(headerX,0,headerW,28,deviceHeader565);tft.setTextColor(deviceBrandText565,deviceHeader565);tft.setTextSize(2);{const char* h="RELAYS";int tw=tft.textWidth(h);int titleX=headerX+(headerW-tw)/2;tft.setCursor(titleX,6);tft.print(h);}tft.setTextSize(1);tft.setTextColor(TFT_CYAN,TFT_BLACK);tft.setCursor(TFT_UI_X+5,TFT_UI_H-12);tft.print("ARROWS: SELECT  CLICK: TOGGLE");tftRelayFrameReady=true;tftCachedRelaySelection=-1;for(int i=0;i<8;i++){tftCachedRelayState[i]=-1;tftCachedRelayNames[i]="";}}
   for(uint8_t i=0;i<8;i++){bool state=(active&(1U<<i))!=0;bool oldSelected=(tftCachedRelaySelection==(int)i),newSelected=(relayTftSelection==(int)i);if(tftCachedRelayState[i]!=(state?1:0)||tftCachedRelayNames[i]!=relayNames[i]||oldSelected!=newSelected)drawRelayCell(i,active);}
   tftCachedRelaySelection=relayTftSelection;
 }
