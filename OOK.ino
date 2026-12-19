@@ -746,8 +746,15 @@ String getParentPath(String path)
 bool isMP3(String name)
 {
   name.toLowerCase();
-
   return name.endsWith(".mp3");
+}
+
+// پذیرش فرمت‌های صوتی هنگام بارگذاری از گوشی؛
+// این تابع به‌تنهایی به معنی پشتیبانی decoder از همه فرمت‌ها نیست.
+bool isSupportedAudioUpload(String name)
+{
+  name.toLowerCase();
+  return name.endsWith(".mp3") || name.endsWith(".m4a") || name.endsWith(".wav");
 }
 
 // Conservative validation for paths received from the browser.
@@ -1953,7 +1960,7 @@ select{border-color:#c9bea4!important;color-scheme:light}
     <article class="card"><h2>زنگ‌های ذخیره‌شده</h2><div id="allist" class="list"><div class="empty">در حال بارگذاری…</div></div></article>
   </section>
   <section id="files" class="pg">
-    <article class="card upload-card"><h2>بارگذاری فایل صوتی</h2><p class="note">فقط فایل MP3 پشتیبانی می‌شود. هنگام شروع بارگذاری، پخش موسیقی متوقف می‌شود تا کارت حافظه تماماً روی دریافت فایل تمرکز کند. فایل ابتدا به‌صورت موقت نوشته و پس از بررسی اندازه، جایگزین نهایی می‌شود.</p><form id="up"><div class="field"><label for="upf">انتخاب فایل MP3</label><input id="upf" type="file" accept=".mp3,audio/mpeg" required></div><button class="uploadbtn" type="submit">بارگذاری در پوشه فعلی</button><progress id="prog" class="progress" max="100" value="0" hidden></progress></form></article>
+    <article class="card upload-card"><h2>بارگذاری فایل صوتی از گوشی</h2><p class="note">می‌توانید فایل ضبط‌شده یا موسیقی با فرمت MP3، M4A یا WAV را از گوشی انتخاب و روی کارت حافظه ذخیره کنید. در بعضی گوشی‌ها، انتخاب‌گر فایل گزینه ضبط صدا را نیز ارائه می‌کند. توجه: در نسخه فعلی پخش مستقیم دستگاه همچنان فقط برای MP3 فعال است؛ فایل‌های M4A و WAV پس از بارگذاری ذخیره می‌شوند اما تا اضافه‌شدن decoder مربوط، قابل پخش نیستند. هنگام بارگذاری، پخش موسیقی متوقف می‌شود.</p><form id="up"><div class="field"><label for="upf">انتخاب موسیقی یا فایل ضبط‌شده</label><input id="upf" type="file" accept="audio/*,.mp3,.m4a,.wav" required></div><button class="uploadbtn" type="submit">بارگذاری در پوشه فعلی</button><progress id="prog" class="progress" max="100" value="0" hidden></progress></form></article>
     <article class="card"><div class="sectionhead"><h2>مدیریت کارت حافظه</h2><div><button id="new-folder">＋ پوشه جدید</button> <button id="refresh-files">↻ تازه‌سازی</button></div></div><div class="modes" id="memory-views"><button type="button" data-memory-view="folder" class="on">پوشه فعلی</button><button type="button" data-memory-view="music">مشاهده همه موزیک‌ها</button><button type="button" data-memory-view="all">مشاهده همه فایل‌ها</button></div><div class="muted small">پوشه فعلی</div><div id="folder" dir="auto">/</div><div id="crumbs" class="crumbs"></div><div id="flist" class="list"><div class="empty">در حال خواندن کارت…</div></div></article>
   </section>
   <section id="today" class="pg"><article class="card"><h2>برنامه امروز</h2><p id="tdate" class="muted"></p><div id="tlist"><div class="banner">برنامه امروز تا زمان اضافه شدن زمان‌بند واقعی و API ساعت در فریمور قابل محاسبه نیست.</div></div></article></section>
@@ -2041,7 +2048,7 @@ async function del(n,p){if(!confirm(`فایل «${n}» برای همیشه حذ�
 $('#refresh-files').addEventListener('click',()=>loadFiles());
 $('#new-folder').addEventListener('click',async()=>{const name=prompt('نام پوشه جدید (فقط حروف، عدد، خط تیره یا زیرخط):');if(!name)return;try{const r=await req('/mkdir?name='+encodeURIComponent(name));if(!r.ok)throw Error();await loadFiles(F);toast('درخواست ساخت پوشه انجام شد')}catch(_){toast('ساخت پوشه ناموفق بود؛ نام یا کارت حافظه را بررسی کنید',true)}});
 function sendUploadChunk(blob,name,offset,total){return new Promise((resolve,reject)=>{const fd=new FormData();fd.append('file',blob,name);const x=new XMLHttpRequest();x.open('POST','/upload?offset='+offset+'&total='+total+'&chunk='+blob.size);x.timeout=240000;x.onload=()=>{if(x.status>=200&&x.status<300)resolve();else reject(Error('HTTP '+x.status))};x.onerror=()=>reject(Error('network'));x.ontimeout=()=>reject(Error('timeout'));x.send(fd)})}
-$('#up').addEventListener('submit',async e=>{e.preventDefault();const f=$('#upf').files[0];if(!f||busy)return;if(!/\.mp3$/i.test(f.name)){toast('فقط فایل MP3 پشتیبانی می‌شود',true);return}const pr=$('#prog'),chunkSize=16384;busy=true;pr.hidden=false;pr.value=0;let committed=false;try{for(let offset=0;offset<f.size;offset+=chunkSize){const blob=f.slice(offset,Math.min(f.size,offset+chunkSize));await sendUploadChunk(blob,f.name,offset,f.size);pr.value=Math.round((offset+blob.size)*100/f.size)}const finish=await fetch('/upload-finish?total='+f.size,{method:'POST',cache:'no-store'});if(!finish.ok)throw Error('finish '+finish.status);committed=true;await loadFiles(F);const ok=CUR.some(i=>i.n===f.name);toast(ok?'بارگذاری انجام شد':'فایل روی کارت تأیید نشد؛ نام یا فضای کارت را بررسی کنید',!ok);$('#up').reset()}catch(err){try{await fetch('/upload-cancel',{method:'POST',cache:'no-store'})}catch(_){}toast('بارگذاری کامل نشد؛ '+(err.message||'خطا'),true)}finally{busy=false;pr.hidden=true;if(!committed)pr.value=0}});
+$('#up').addEventListener('submit',async e=>{e.preventDefault();const f=$('#upf').files[0];if(!f||busy)return;if(!/\.(mp3|m4a|wav)$/i.test(f.name)){toast('فرمت مجاز: MP3، M4A یا WAV',true);return}const pr=$('#prog'),chunkSize=16384;busy=true;pr.hidden=false;pr.value=0;let committed=false;try{for(let offset=0;offset<f.size;offset+=chunkSize){const blob=f.slice(offset,Math.min(f.size,offset+chunkSize));await sendUploadChunk(blob,f.name,offset,f.size);pr.value=Math.round((offset+blob.size)*100/f.size)}const finish=await fetch('/upload-finish?total='+f.size,{method:'POST',cache:'no-store'});if(!finish.ok)throw Error('finish '+finish.status);committed=true;await loadFiles(F);const ok=CUR.some(i=>i.n===f.name);toast(ok?'بارگذاری انجام شد':'فایل روی کارت تأیید نشد؛ نام یا فضای کارت را بررسی کنید',!ok);$('#up').reset()}catch(err){try{await fetch('/upload-cancel',{method:'POST',cache:'no-store'})}catch(_){}toast('بارگذاری کامل نشد؛ '+(err.message||'خطا'),true)}finally{busy=false;pr.hidden=true;if(!committed)pr.value=0}});
 function renderQuickRelays(){const box=$('#quickRelays');if(!box)return;box.replaceChildren();const mask=Number(S&&S.relayMask)||0;RELAY_NAMES.forEach((name,i)=>{const b=h('button',{type:'button',class:(mask&(1<<i))?'on':'',title:name,'aria-pressed':(mask&(1<<i))?'true':'false','data-quick-relay':String(i)},name);box.append(b)})}
 async function loadRelayNames(){try{const r=await req('/api/relay-names');if(!r.ok)throw Error();const names=await r.json();RELAY_NAMES=Array.from({length:8},(_,i)=>names[i]||('رله '+(i+1)));$$('#relaynames input').forEach((el,i)=>el.value=RELAY_NAMES[i]);RELAY_NAMES.forEach((name,i)=>{const label=$('#relayLabel'+i);if(label)label.textContent=name});renderQuickRelays()}catch(e){renderQuickRelays()}}
 async function loadRelayGroups(){try{const r=await req('/api/relay-groups');if(!r.ok)throw Error();const g=await r.json();RELAY_GROUPS=Array.from({length:8},(_,i)=>Number(g[i])||0);$$('#relaygroups select').forEach((el,i)=>el.value=String(RELAY_GROUPS[i]))}catch(e){toast('خواندن گروه‌بندی رله‌ها ناموفق بود',true)}}
@@ -2620,7 +2627,7 @@ void handleUploadChunk()
 
     String filename = getFileName(upload.filename);
     filename.trim();
-    if (!isMP3(filename) || filename.length() < 5 ||
+    if (!isSupportedAudioUpload(filename) || filename.length() < 5 ||
         filename.indexOf("..") >= 0 || filename.indexOf('/') >= 0 ||
         filename.indexOf('\\') >= 0 ||
         requestTotalBytes == 0 || uploadRequestExpectedBytes == 0 ||
