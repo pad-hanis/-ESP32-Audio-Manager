@@ -106,6 +106,8 @@ static void handleApiJoySensitivity();
 static void startPhysicalConfirmation(uint8_t kind,float gain=0.0f);
 static bool performFactoryReset();
 static bool requestPhysicalVolume(float gain);
+static void loadManualRelayState();
+static void saveManualRelayState();
 static volatile bool factoryResetPending=false;
 static uint32_t factoryResetGeneration=0;
 static uint32_t physicalConfirmStartedMs=0;
@@ -585,6 +587,7 @@ bool joySwitchWasDown=false;
 // حداکثر بهرهٔ خروجی در رابط کاربری 1.20 = 120% است.
 
 float volumeGain = 0.25f;
+static void saveMasterVolume(float gain){Preferences p;if(!p.begin("padhvol",false))return;p.putUShort("master",(uint16_t)constrain((int)lroundf(gain*100.0f),0,380));p.end();}
 portMUX_TYPE volumeTargetMux = portMUX_INITIALIZER_UNLOCKED;
 float joystickVolumeTarget = 0.25f;
 float playbackSpeed = 1.0f;
@@ -2016,8 +2019,8 @@ $('#setRtcClock')?.addEventListener('click',async()=>{const date=$('#manualRtcDa
 async function status(){try{const r=await req('/api/status');if(!r.ok)throw Error('status');S=await r.json();fails=0;setConn(true,'متصل');renderHome();if(page==='settings'){renderSettings()}}catch(e){fails++;if(fails>1)S=null;setConn(false,fails>1?'ارتباط با ESP32 قطع است':'در انتظار ESP32…');renderHome()}}
 async function loadTime(){try{const r=await req('/api/time');tmOK=r.ok;TM=r.ok?await r.json():null;deviceClockSyncMs=TM?performance.now():0}catch(e){tmOK=false;TM=null;deviceClockSyncMs=0}updateHeaderClock();if(page==='home')renderHome()}
 function mmss(ms){ms=Math.max(0,Math.floor((Number(ms)||0)/1000));return String(Math.floor(ms/60)).padStart(2,'0')+':'+String(ms%60).padStart(2,'0')}
-function setVolTint(el){if(!el)return;el.style.background='linear-gradient(90deg,#319b65 0%,#319b65 50%,#e69a2d 50%,#e69a2d 83.333%,#cf4545 83.333%,#cf4545 100%)'}
-async function setWebVolume(value){value=Math.max(0,Math.min(380,Number(value)||0));try{let r=await req('/volume?v='+value);if(r.status===409){if(!confirm('بلندی صدا از ۱۰۰٪ بیشتر می‌شود. افزایش صدا ممکن است به بلندگو آسیب بزند. ادامه می‌دهید؟')){await status();if(S){if($('#vol'))$('#vol').value=S.volume;if($('#pvol'))$('#pvol').value=S.volume;}return false;}r=await req('/volume?v='+value+'&confirm=1')}if(!r.ok)throw Error('volume');await status();return true}catch(_){toast('تغییر بلندی صدا ناموفق بود',true);return false}}
+function setVolTint(el){if(!el)return;el.style.background='linear-gradient(90deg,#319b65 0%,#319b65 39.474%,#e69a2d 39.474%,#e69a2d 46.053%,#cf4545 46.053%,#cf4545 100%)'}
+async function setWebVolume(value){value=Math.max(0,Math.min(380,Number(value)||0));try{let r=await req('/volume?v='+value);if(r.status===409){if(!confirm('بلندی صدا از ۲۰۰٪ بیشتر می‌شود. بالاتر از ۲۰۰٪ ممکن است باعث خش‌خش، وزوز و افت کیفیت صدا شود. با مسئولیت خودتان ادامه می‌دهید؟')){await status();if(S){if($('#vol'))$('#vol').value=S.volume;if($('#pvol'))$('#pvol').value=S.volume;}return false;}r=await req('/volume?v='+value+'&confirm=1')}if(!r.ok)throw Error('volume');await status();return true}catch(_){toast('تغییر بلندی صدا ناموفق بود',true);return false}}
 function renderHome(){const ok=!!S;const gp=$('#globalPlayPause');if(gp){gp.textContent=ok&&S.playing?'Ⅱ':'▶';gp.setAttribute('aria-label',ok&&S.playing?'مکث موسیقی':'پخش موسیقی');gp.title=ok&&S.playing?'مکث':'پخش'}if(ok){const dur=Number(S.durationMs)||0,pos=Number(S.positionMs)||0;const bar=$('#homeSeekbar');if(bar&&document.activeElement!==bar)bar.value=dur?Math.min(100,Math.round(pos*100/dur)):0;const tm=$('#homePtime');if(tm)tm.textContent=mmss(pos)+' / '+mmss(dur);const sp=$('#homeSpeed');if(sp)sp.textContent=(Number(S.speed)||1)+'×';const relayMask=Number(S.relayMask)||0;$$('#quickRelays button[data-quick-relay]').forEach(b=>{const active=(relayMask&(1<<Number(b.dataset.quickRelay)))!==0;b.classList.toggle('on',active);b.setAttribute('aria-pressed',active?'true':'false')})}if($('#seekbar')&&ok){const dur=Number(S.durationMs)||0,pos=Number(S.positionMs)||0;if(document.activeElement!==$('#seekbar'))$('#seekbar').value=dur?Math.min(100,Math.round(pos*100/dur)):0;$('#ptime').textContent=mmss(pos)+' / '+mmss(dur)}if($('#eqLock'))$('#eqLock').checked=window.eqLocked!==false;if($('#eqbass')&&ok){if(document.activeElement!==$('#eqbass'))$('#eqbass').value=S.bass||0;if(document.activeElement!==$('#eqmid'))$('#eqmid').value=S.mid||0;if(document.activeElement!==$('#eqtreble'))$('#eqtreble').value=S.treble||0;$('#eqbv').textContent=($('#eqbass').value>0?'+':'')+$('#eqbass').value+' dB';$('#eqmv').textContent=($('#eqmid').value>0?'+':'')+$('#eqmid').value+' dB';$('#eqtv').textContent=($('#eqtreble').value>0?'+':'')+$('#eqtreble').value+' dB'}$('#trk').textContent=ok?(S.track||'هیچ ترکی پخش نمی‌شود'):'—';$('#st').textContent=ok?(S.playing?'در حال پخش':S.paused?'در مکث':'متوقف'):'وضعیت نامشخص';if($('#ptrk'))$('#ptrk').textContent=ok?(S.track||'موسیقی انتخاب نشده'):'—';const playingNow=!!(ok&&S.playing&&!S.paused);const iconPath=playingNow?'M6 4h4v16H6z M14 4h4v16h-4z':'M7 4 20 12 7 20z';const ti=$('#transportIcon');if(ti)ti.innerHTML='<path d="'+iconPath+'"/>';const globalBtn=$('#globalPlayPause');if(globalBtn){globalBtn.textContent=playingNow?'Ⅱ':'▶';globalBtn.setAttribute('aria-label',playingNow?'مکث موسیقی':'پخش موسیقی');globalBtn.title=playingNow?'مکث موسیقی':'پخش موسیقی'}const ti2=$('.transportIcon2');if(ti2)ti2.innerHTML='<path d="'+iconPath+'"/>';if(ok&&S.track){const key=S.trackPath||S.track;if(window.coverKey!==key){window.coverKey=key;['coverArt','playerCoverArt'].forEach(id=>{const im=$('#'+id);if(im){im.onload=()=>{im.hidden=false;im.parentElement.classList.remove('no-cover')};im.onerror=()=>{im.hidden=true;im.parentElement.classList.add('no-cover')};im.hidden=false;im.parentElement.classList.remove('no-cover');im.src='/cover?v='+Date.now()}})}}else{window.coverKey='';['coverArt','playerCoverArt'].forEach(id=>{const im=$('#'+id);if(im){im.hidden=true;im.parentElement.classList.add('no-cover')}})}if($('#pst'))$('#pst').textContent=ok?(S.playing?'در حال پخش':S.paused?'در مکث':'متوقف'):'وضعیت نامشخص';if($('#pvol')&&ok&&document.activeElement!==$('#pvol'))$('#pvol').value=S.volume;if($('#pvv'))$('#pvv').textContent=ok?fa(S.volume)+'٪':'—';$$('#modes button').forEach((b,i)=>b.classList.toggle('on',ok&&S.mode===i));if(ok&&document.activeElement!==$('#vol'))$('#vol').value=S.volume;$('#vv').textContent=ok?fa(S.volume)+'٪':'—';if($('#pvol'))setVolTint($('#pvol'));if($('#vol'))setVolTint($('#vol'));$$('.ctl button,#modes button,#vol').forEach(b=>b.disabled=!ok);applySectionLocks();const dl=$('#sys');dl.replaceChildren();const row=(k,v)=>dl.append(h('dt',{},k),h('dd',{},v));row('اتصال',$('#conn').textContent);if(ok){row('پوشه فعال',S.folder||'/');row('تعداد فایل‌های صوتی',fa(S.count||0));row('کارت حافظه',S.sdTotal!=null?`${fa(S.sdUsed)} از ${fa(S.sdTotal)} مگابایت`:'اطلاعات ظرفیت موجود نیست');if(S.upload)row('بارگذاری','در حال انجام')}row('ساعت و تاریخ',tmText())}
 async function act(path){try{const r=await req(path);if(!r.ok)throw Error('request');await status();if(/^\/(play|next|prev|playfile)/.test(path)&&S&&!S.playing&&!S.paused)toast('پخش آغاز نشد؛ فایل یا فهرست پخش را بررسی کنید',true)}catch(e){toast('درخواست ناموفق بود؛ ارتباط ESP32 را بررسی کنید',true)}}
 $$('.ctl button').forEach(b=>b.addEventListener('click',()=>act(b.dataset.a)));
@@ -2387,7 +2390,11 @@ bool requestVolume(float gain)
   return false;
 }
 
-static bool requestPhysicalVolume(float gain){return requestVolume(constrain(gain,0.0f,3.8f));}
+static bool requestPhysicalVolume(float gain){
+  gain=constrain(gain,0.0f,3.8f);
+  if(gain>2.0f&&!highVolumeConfirmed){startPhysicalConfirmation(1,gain);return false;}
+  return requestVolume(gain);
+}
 
 void handleVolume()
 {
@@ -2402,6 +2409,10 @@ void handleVolume()
   int value = webServer.arg("v").toInt();
 
   value = constrain(value, 0, 380);
+  if(value>200 && webServer.arg("confirm")!="1"){
+    webServer.send(409,"application/json","{\"ok\":false,\"reason\":\"high_volume_confirmation_required\"}");
+    return;
+  }
   if(!requestVolume(value / 100.0f)){ webServer.send(503,"application/json","{\"ok\":false,\"reason\":\"audio-queue-full\"}"); return; }
 
   Serial.print("[WEB] VOLUME = ");
@@ -3053,6 +3064,7 @@ void handleManualRelay()
   if(value<0||value>255||overrideValue<0||overrideValue>255){webServer.send(400,"application/json","{\"ok\":false}");return;}
   manualRelayMask=(uint8_t)value;
   manualRelayOverrideMask=(uint8_t)overrideValue;
+  saveManualRelayState();
   webServer.send(202,"application/json","{\"ok\":true}");
 }
 
@@ -3879,7 +3891,7 @@ static bool performFactoryReset(){
   joyDebounceMs=75;joyNeutralStableMs=100;joyRepeatMs=110;joyThresholdsLoaded=true;
   eqBass=eqMid=eqTreble=requestedBass=requestedMid=requestedTreble=0.0f;eqEnabled=true;eqChangePending=true;
   relayNames[0]="رله ۱";relayNames[1]="رله ۲";relayNames[2]="رله ۳";relayNames[3]="رله ۴";relayNames[4]="رله ۵";relayNames[5]="رله ۶";relayNames[6]="رله ۷";relayNames[7]="رله ۸";
-  manualRelayMask=0;manualRelayOverrideMask=0;relayEffectiveMask=0;RelayWire.beginTransmission(RELAY_PCF_ADDRESS);RelayWire.write((uint8_t)0xFF);RelayWire.endTransmission();lastRelayOutput=0xFF;relayOutputKnown=true;
+  manualRelayMask=0;manualRelayOverrideMask=0;relayEffectiveMask=0;saveManualRelayState();RelayWire.beginTransmission(RELAY_PCF_ADDRESS);RelayWire.write((uint8_t)0xFF);RelayWire.endTransmission();lastRelayOutput=0xFF;relayOutputKnown=true;
   playMode=MODE_ONCE;highVolumeConfirmed=false;requestVolume(0.25f);
   applyTftBrightness();
   factoryResetPending=false;factoryResetGeneration++;
@@ -3893,10 +3905,11 @@ static void drawPhysicalMenuRow(int row) {
   if(physicalMenuPage==MENU_HOME) {
     if(row<0||row>=5)return;
     const char* opts[]={"Display settings","Check alarms","Connection info","Programs list","BACK"};
-    int y=38+row*34;uint16_t bg=row==physicalMenuSelection?TFT_DARKCYAN:TFT_BLACK;
-    tft.fillRoundRect(TFT_UI_X+5,y,TFT_UI_W-10,31,5,bg);
-    tft.drawRoundRect(TFT_UI_X+5,y,TFT_UI_W-10,31,5,row==physicalMenuSelection?TFT_YELLOW:TFT_DARKGREY);
-    tft.setTextColor(TFT_WHITE,bg);tft.setCursor(TFT_UI_X+14,y+10);tft.print(opts[row]);
+    int y=35+row*40;uint16_t bg=row==physicalMenuSelection?TFT_DARKCYAN:TFT_BLACK;
+    tft.fillRoundRect(TFT_UI_X+5,y,TFT_UI_W-10,37,5,bg);
+    tft.drawRoundRect(TFT_UI_X+5,y,TFT_UI_W-10,37,5,row==physicalMenuSelection?TFT_YELLOW:TFT_DARKGREY);
+    tft.setTextSize(2);tft.setTextColor(TFT_WHITE,bg);tft.setCursor(TFT_UI_X+12,y+10);tft.print(opts[row]);
+    tft.setTextSize(1);
   } else if(physicalMenuPage==MENU_DISPLAY) {
     if(row<0||row>=4)return;
     const char* labels[]={"Brightness","Always On","Auto off (min)","BACK"};
@@ -4077,6 +4090,13 @@ void initializeAudioSubsystem(){
   Wire.begin(RTC_SDA,RTC_SCL);rtcAvailable=rtc.begin();
   if(rtcAvailable){DateTime rt=rtc.now();if(rt.isValid()&&rt.year()>=2024&&rt.year()<=2099&&!rtc.lostPower()){setSystemClockFromDateTime(rt);clockValid=true;Serial.printf("[RTC] DS3231 detected; %04d-%02d-%02d %02d:%02d:%02d\\n",rt.year(),rt.month(),rt.day(),rt.hour(),rt.minute(),rt.second());}else{clockValid=false;Serial.println("[RTC] Detected but clock invalid/lost power; set it from web panel");}}
   else{clockValid=false;Serial.println("[RTC] DS3231 not detected; automatic reconnect enabled");}
+  Preferences volumePrefs;
+  if(volumePrefs.begin("padhvol",true)){
+    volumeGain=constrain((float)volumePrefs.getUShort("master",25)/100.0f,0.0f,3.8f);
+    volumePrefs.end();
+  }
+  portENTER_CRITICAL(&volumeTargetMux);joystickVolumeTarget=volumeGain;portEXIT_CRITICAL(&volumeTargetMux);
+  Serial.printf("[AUDIO] Restored master volume: %d%%\\n",(int)lroundf(volumeGain*100.0f));
   if(!sdReady)Serial.println("[AUDIO] SD unavailable; player disabled");else{loadAlarmsFromSD();loadEQSettings();}loadJoystickConfig();
 #if JOY_ENABLED
   pinMode(JOY_SW_PIN,INPUT_PULLUP);analogReadResolution(12);delay(60);uint32_t sx=0,sy=0;for(int i=0;i<24;i++){sx+=analogRead(JOY_X_PIN);sy+=analogRead(JOY_Y_PIN);delay(2);}joyCenterX=sx/24;joyCenterY=sy/24;loadJoyThresholdSettings();Serial.printf("[JOY] Calibrated X=%d Y=%d\n",joyCenterX,joyCenterY);
@@ -4096,6 +4116,21 @@ void selectJoystickAction(uint8_t action){
   }
   if(!queueAudioCommand(c))Serial.println("[JOY] Audio command queue full");
 }
+static void loadManualRelayState(){
+  Preferences p;
+  if(!p.begin("padhrel",true))return;
+  manualRelayMask=p.getUChar("manual",0);
+  manualRelayOverrideMask=p.getUChar("override",0);
+  p.end();
+  Serial.printf("[RELAY] Restored manual state: mask=0x%02X override=0x%02X\\n",(unsigned)manualRelayMask,(unsigned)manualRelayOverrideMask);
+}
+static void saveManualRelayState(){
+  Preferences p;
+  if(!p.begin("padhrel",false)){Serial.println("[RELAY] Could not open NVS for manual-state save");return;}
+  p.putUChar("manual",(uint8_t)manualRelayMask);
+  p.putUChar("override",(uint8_t)manualRelayOverrideMask);
+  p.end();
+}
 void queueRelayToggle(uint8_t idx){
   if(idx>=8)return;
   const uint8_t bit=(uint8_t)(1U<<idx);
@@ -4110,6 +4145,7 @@ void queueRelayToggle(uint8_t idx){
   over=(uint8_t)(over|members);
   manualRelayMask=mask;
   manualRelayOverrideMask=over;
+  saveManualRelayState();
   Serial.printf("[JOY] Relay %u toggle queued -> %s (manual=0x%02X override=0x%02X)\n",
                 (unsigned)(idx+1),(mask&bit)?"ON":"OFF",(unsigned)mask,(unsigned)over);
 }
@@ -4302,6 +4338,7 @@ void processAudioCommands()
       case AC_SET_VOLUME:
         volumeGain=constrain(c.gain,0.0f,3.8f);
         portENTER_CRITICAL(&volumeTargetMux); joystickVolumeTarget=volumeGain; portEXIT_CRITICAL(&volumeTargetMux);
+        saveMasterVolume(volumeGain);
         if(audioOutput) audioOutput->SetGain(volumeGain);
         break;
       case AC_ALARM:
@@ -4496,11 +4533,14 @@ void setup()
   sdMutex=xSemaphoreCreateMutex();
   if(!audioCommandQueue||!audioCommandAck||!sdMutex) Serial.println("[RTOS] ERROR: audio queue/SD mutex allocation failed");
   RelayWire.begin(RELAY_SDA_PIN,RELAY_SCL_PIN,100000);
-  RelayWire.beginTransmission(RELAY_PCF_ADDRESS);
-  RelayWire.write((uint8_t)0xFF);
-  if(RelayWire.endTransmission()==0){lastRelayOutput=0xFF;relayOutputKnown=true;}
-  else Serial.println("[RELAY] PCF8574 not detected at 0x20");
   if(sdReady){loadRelayNames();loadRelayGroups();}
+  loadManualRelayState();
+  const uint8_t bootRelayMask=expandRelayGroups((uint8_t)manualRelayMask & (uint8_t)manualRelayOverrideMask);
+  const uint8_t bootRelayOutput=(uint8_t)~bootRelayMask;
+  RelayWire.beginTransmission(RELAY_PCF_ADDRESS);
+  RelayWire.write(bootRelayOutput);
+  if(RelayWire.endTransmission()==0){lastRelayOutput=bootRelayOutput;relayOutputKnown=true;relayEffectiveMask=bootRelayMask;}
+  else Serial.println("[RELAY] PCF8574 not detected at 0x20");
   if(alarmMutex) xTaskCreatePinnedToCore(relaySchedulerTask,"relayScheduler",4096,nullptr,2,&relayTaskHandle,0);
 
   // ----------------------------------------------------------
