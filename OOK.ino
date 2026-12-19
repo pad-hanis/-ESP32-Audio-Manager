@@ -98,6 +98,7 @@ extern bool musicUiRedrawPending;
 static void loadDeviceTftColors();
 static void setTftBacklight(bool on);
 static void applyTftBrightness();
+static void physicalMenuChange(int dir);
 static void wakeTftDisplay();
 static void serviceTftPower();
 void handleApiJoystick();
@@ -4183,10 +4184,10 @@ void processJoystick(){
         } else if(physicalMenuPage!=MENU_CLOSED){
           if(dir==2||dir==3)physicalMenuMove(dir);else physicalMenuChange(dir);
         } else if(relayTftPage){
-          uint8_t row=relayTftSelection/4,col=relayTftSelection%4;
-          if(dir==-1)col=(col+3)%4;else if(dir==1)col=(col+1)%4;
-          else if(dir==2||dir==3)row=1-row;
-          relayTftSelection=(uint8_t)(row*4+col);
+          // Relay selection is a vertical eight-item list.
+          
+          if(dir==2)relayTftSelection=(relayTftSelection+7)%8;else if(dir==3)relayTftSelection=(relayTftSelection+1)%8;
+          
           musicUiRedrawPending=true;
         } else {
           const int gi=(dir==2?0:dir==3?1:dir==-1?2:3);
