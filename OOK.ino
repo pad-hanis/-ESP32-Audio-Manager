@@ -4375,10 +4375,10 @@ void webTask(void* parameter)
   }
 }
 
-static uint32_t lastPeripheralRetryMs=0;static bool sdRecoveryWasDown=false;
+static uint32_t lastPeripheralRetryMs=0;static bool sdRecoveryWasDown=false;static bool rtcClockWarningShown=false;
 void servicePeripheralRecovery(){const uint32_t now=millis();if(now-lastPeripheralRetryMs<3000UL)return;lastPeripheralRetryMs=now;
-if(!rtcAvailable){Wire.end();Wire.begin(RTC_SDA,RTC_SCL);if(rtc.begin()){rtcAvailable=true;Serial.println("[RTC] Reconnected; validating clock");}else{clockValid=false;Serial.println("[RTC] Not detected; retrying");}}
-if(rtcAvailable){DateTime rt=rtc.now();if(rt.isValid()&&rt.year()>=2024&&rt.year()<=2099&&!rtc.lostPower()){setSystemClockFromDateTime(rt);clockValid=true;}else{rtcAvailable=false;clockValid=false;Serial.println("[RTC] Read failed/invalid/lost power; reconnecting");}}
+if(!rtcAvailable){Wire.end();Wire.begin(RTC_SDA,RTC_SCL);if(rtc.begin()){rtcAvailable=true;Serial.println("[RTC] DS3231 detected; checking clock");}else{clockValid=false;Serial.println("[RTC] DS3231 not detected; retrying");}}
+if(rtcAvailable){DateTime rt=rtc.now();bool lost=rtc.lostPower();if(rt.isValid()&&rt.year()>=2024&&rt.year()<=2099&&!lost){setSystemClockFromDateTime(rt);clockValid=true;rtcClockWarningShown=false;}else{clockValid=false;if(!rtcClockWarningShown){Serial.printf("[RTC] DS3231 responds, but clock is invalid: %04d-%02d-%02d %02d:%02d:%02d, lostPower=%s. Set time from web panel.\\n",rt.year(),rt.month(),rt.day(),rt.hour(),rt.minute(),rt.second(),lost?"YES":"NO");rtcClockWarningShown=true;}}}
 if(uploadActive||playing||paused)return;if(sdMutex&&xSemaphoreTake(sdMutex,0)!=pdTRUE)return;bool restored=false;
 if(sdReady&&SD.cardType()==CARD_NONE){SD.end();sdReady=false;Serial.println("[SD] Card disconnected; retrying mount");}
 if(!sdReady){SD.end();bool ok=SD.begin(SD_CS,SPI,10000000);if(!ok||SD.cardType()==CARD_NONE){SD.end();ok=SD.begin(SD_CS,SPI);}if(ok&&SD.cardType()!=CARD_NONE){sdReady=true;sdTotalMiBCached=(uint32_t)(SD.totalBytes()/1048576ULL);sdUsedMiBCached=(uint32_t)(SD.usedBytes()/1048576ULL);currentFolder="/";loadAlarmsFromSD();loadEQSettings();loadRelayNames();loadRelayGroups();buildPlaylist();rebuildMp3PathsCache();if(playlistCount>0){currentIndex=0;currentTrack=playlist[0];}else{currentIndex=-1;currentTrack="";}musicUiRedrawPending=true;restored=true;Serial.printf("[SD] Reconnected; %d MP3 files found\\n",playlistCount);}else if(!sdRecoveryWasDown)Serial.println("[SD] Still unavailable; retrying every 3 seconds");}
