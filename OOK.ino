@@ -466,17 +466,42 @@ class PadhanisAudioOutputI2SEQ : public AudioOutputI2S {
   struct Biquad { float b0=1,b1=0,b2=0,a1=0,a2=0; };
   Biquad bands[3];
   float x1[3][2]={},x2[3][2]={},y1[3][2]={},y2[3][2]={};
-  void designBand(uint8_t index,float frequency,float gainDb,float q) {
+  void normalizeBand(uint8_t index,float b0,float b1,float b2,float a0,float a1,float a2) {
+    if(fabsf(a0)<0.000001f){bands[index]={};return;}
+    bands[index].b0=b0/a0;bands[index].b1=b1/a0;bands[index].b2=b2/a0;
+    bands[index].a1=a1/a0;bands[index].a2=a2/a0;
+  }
+  void designPeaking(uint8_t index,float frequency,float gainDb,float q) {
     const float sampleRate=44100.0f;
     const float A=powf(10.0f,gainDb/40.0f);
     const float w=2.0f*3.14159265358979323846f*frequency/sampleRate;
-    const float cw=cosf(w),sw=sinf(w),alpha=sw/(2.0f*q);
-    const float a0=1.0f+alpha/A;
-    bands[index].b0=(1.0f+alpha*A)/a0;
-    bands[index].b1=(-2.0f*cw)/a0;
-    bands[index].b2=(1.0f-alpha*A)/a0;
-    bands[index].a1=(-2.0f*cw)/a0;
-    bands[index].a2=(1.0f-alpha/A)/a0;
+    const float cw=cosf(w),alpha=sinf(w)/(2.0f*q);
+    normalizeBand(index,1.0f+alpha*A,-2.0f*cw,1.0f-alpha*A,
+                  1.0f+alpha/A,-2.0f*cw,1.0f-alpha/A);
+  }
+  void designLowShelf(uint8_t index,float frequency,float gainDb) {
+    const float sampleRate=44100.0f;
+    const float A=powf(10.0f,gainDb/40.0f),w=2.0f*3.14159265358979323846f*frequency/sampleRate;
+    const float cw=cosf(w),sw=sinf(w),alpha=sw*0.5f*1.41421356237f;
+    const float beta=2.0f*sqrtf(A)*alpha;
+    normalizeBand(index,A*((A+1.0f)-(A-1.0f)*cw+beta),
+                  2.0f*A*((A-1.0f)-(A+1.0f)*cw),
+                  A*((A+1.0f)-(A-1.0f)*cw-beta),
+                  (A+1.0f)+(A-1.0f)*cw+beta,
+                  -2.0f*((A-1.0f)+(A+1.0f)*cw),
+                  (A+1.0f)+(A-1.0f)*cw-beta);
+  }
+  void designHighShelf(uint8_t index,float frequency,float gainDb) {
+    const float sampleRate=44100.0f;
+    const float A=powf(10.0f,gainDb/40.0f),w=2.0f*3.14159265358979323846f*frequency/sampleRate;
+    const float cw=cosf(w),sw=sinf(w),alpha=sw*0.5f*1.41421356237f;
+    const float beta=2.0f*sqrtf(A)*alpha;
+    normalizeBand(index,A*((A+1.0f)+(A-1.0f)*cw+beta),
+                  -2.0f*A*((A-1.0f)+(A+1.0f)*cw),
+                  A*((A+1.0f)+(A-1.0f)*cw-beta),
+                  (A+1.0f)-(A-1.0f)*cw+beta,
+                  2.0f*((A-1.0f)-(A+1.0f)*cw),
+                  (A+1.0f)-(A-1.0f)*cw-beta);
   }
 public:
   float bass=0.0f,mid=0.0f,treble=0.0f;
@@ -485,7 +510,12 @@ public:
   void SetPlaybackSpeed(float factor) { playbackSpeed=constrain(factor,0.5f,2.0f);speedAccumulator=0.0f; }
   void SetEQ(float b,float m,float t,bool on=true) {
     bass=constrain(b,-12.0f,12.0f);mid=constrain(m,-12.0f,12.0f);treble=constrain(t,-12.0f,12.0f);enabled=on;
-    designBand(0,100.0f,bass,0.80f);designBand(1,1000.0f,mid,0.85f);designBand(2,8000.0f,treble,0.80f);
+    // Bass and treble are shelves; midrange is a peaking band.
+    designLowShelf(0,180.0f,bass);
+    designPeaking(1,1000.0f,mid,0.85f);
+    designHighShelf(2,6500.0f,treble);
+    for(uint8_t k=0;k<3;k++)for(uint8_t c=0;c<2;c++)
+      x1[k][c]=x2[k][c]=y1[k][c]=y2[k][c]=0.0f;
   }
   bool ConsumeSample(int16_t sample[2]) override {
     speedAccumulator+=1.0f/playbackSpeed;
@@ -4062,7 +4092,21 @@ void selectJoystickAction(uint8_t action){
   }
   if(!queueAudioCommand(c))Serial.println("[JOY] Audio command queue full");
 }
-void queueRelayToggle(uint8_t idx){uint8_t bit=(uint8_t)(1U<<idx);uint8_t mask=(uint8_t)manualRelayMask;uint8_t over=(uint8_t)manualRelayOverrideMask;bool state=(relayEffectiveMask&bit)!=0;mask=state?(uint8_t)(mask&~bit):(uint8_t)(mask|bit);over=(uint8_t)(over|bit);manualRelayMask=mask;manualRelayOverrideMask=over;}
+void queueRelayToggle(uint8_t idx){
+  if(idx>=8)return;
+  const uint8_t bit=(uint8_t)(1U<<idx);
+  uint8_t mask=(uint8_t)manualRelayMask;
+  uint8_t over=(uint8_t)manualRelayOverrideMask;
+  // If this relay was already manually overridden, toggle that pending manual
+  // state. Otherwise start from the actual output state (including schedules).
+  const bool state=(over&bit)?((mask&bit)!=0):((relayEffectiveMask&bit)!=0);
+  mask=state?(uint8_t)(mask&~bit):(uint8_t)(mask|bit);
+  over=(uint8_t)(over|bit);
+  manualRelayMask=mask;
+  manualRelayOverrideMask=over;
+  Serial.printf("[JOY] Relay %u toggle queued -> %s (manual=0x%02X override=0x%02X)\\n",
+                (unsigned)(idx+1),(mask&bit)?"ON":"OFF",(unsigned)mask,(unsigned)over);
+}
 
 void processJoystick(){
 #if JOY_ENABLED
