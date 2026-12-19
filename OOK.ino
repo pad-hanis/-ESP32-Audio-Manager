@@ -4171,14 +4171,14 @@ void processJoystick(){
         wakeTftDisplay();lastValidJoystickActivityMs=now;
         joyLastDirection=dir;joyCandidateDirection=0;joyCandidateSinceMs=0;
         const bool menuBack=(physicalMenuPage!=MENU_CLOSED&&physicalMenuPage!=MENU_CONFIRM)&&
-          ((physicalBackDirection==1&&dir==2)||(physicalBackDirection==2&&dir==3)||
+          ((physicalBackDirection==1&&dir==2)||(physicalBackDirection==2&&dir==-1)||
            (physicalBackDirection==3&&dir==-1)||(physicalBackDirection==4&&dir==1));
         if(menuBack){const bool wasEditing=(physicalMenuPage==MENU_DISPLAY&&physicalMenuEditing);
           if(physicalMenuPage==MENU_DISPLAY){if(physicalMenuEditing){physicalMenuEditing=false;saveDisplaySettings();musicUiRedrawPending=true;}else saveDisplaySettings();}
           if(wasEditing){}else if(physicalMenuPage==MENU_HOME)leavePhysicalMenu();
           else{physicalMenuPage=MENU_HOME;physicalMenuSelection=0;musicUiRedrawPending=true;}
         } else if(physicalMenuPage!=MENU_CLOSED){
-          if(dir==2||dir==3)physicalMenuMove(dir);else physicalMenuChange(dir);
+          if(dir==2||dir==3)physicalMenuMove(dir);
         } else if(relayTftPage){
           // Relay selection is a vertical eight-item list.
           
