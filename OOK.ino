@@ -135,6 +135,7 @@ static uint8_t backGestureClicks = 3; // 2 or 3 joystick clicks
 static bool displaySettingsLoaded = false;
 static bool tftMusicFrameReady=false, tftRelayFrameReady=false;
 static bool physicalMenuFrameReady=false;
+static bool physicalMenuEditing=false;
 static bool tftIsSleeping = false;
 static volatile bool tftSettingsApplyPending = false;
 static uint32_t lastValidJoystickActivityMs = 0;
