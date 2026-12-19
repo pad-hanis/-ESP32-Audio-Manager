@@ -241,7 +241,7 @@ String wifiSsid="ESP32-IMAGE-TEST",wifiPassword="12345678";
 Preferences securityPrefs;
 String adminMacs[12],adminNames[12],adminSurnames[12],whiteMacs[24],blackMacs[24];uint8_t adminCount=0,whiteCount=0,blackCount=0;
 String knownDeviceMacs[24],knownDeviceNames[24],knownDeviceTypes[24],knownDeviceRoles[24];uint16_t knownDevicePerms[24];uint8_t knownDeviceCount=0;
-static const uint16_t SEC_PERM_AUDIO=1U,SEC_PERM_FILE_READ=2U,SEC_PERM_FILE_MANAGE=4U,SEC_PERM_ALARMS=8U,SEC_PERM_RELAYS=16U,SEC_PERM_SETTINGS=32U,SEC_PERM_NETWORK=64U,SEC_PERM_ALL=127U,SEC_PERM_DEFAULT=31U;
+static const uint16_t SEC_PERM_AUDIO=1U,SEC_PERM_FILE_READ=2U,SEC_PERM_FILE_MANAGE=4U,SEC_PERM_ALARMS=8U,SEC_PERM_RELAYS=16U,SEC_PERM_SETTINGS=32U,SEC_PERM_NETWORK=64U,SEC_PERM_CLOCK=128U,SEC_PERM_ALL=255U,SEC_PERM_DEFAULT=31U;
 String jsonEscape(String s);
 void secLog(const char*e,String d); // Forward declaration: permission checks are defined before the logger.
 String employeeMacs[24];uint8_t employeeCount=0;
@@ -1410,61 +1410,34 @@ void buildPlaylist()
   playlistCount = 0;
   currentIndex = -1;
 
-  File dir = SD.open(currentFolder);
-
-  if (!dir)
-  {
-    Serial.print("[PLAYLIST] OPEN FAILED: ");
-    Serial.println(currentFolder);
+  File rootDir = SD.open("/");
+  if (!rootDir || !rootDir.isDirectory()) {
+    if (rootDir) rootDir.close();
+    Serial.println("[PLAYLIST] ROOT OPEN FAILED");
     cachedCurrentFolderListJson = "[]";
     return;
   }
-
-  if (!dir.isDirectory())
-  {
-    dir.close();
-
-    Serial.print("[PLAYLIST] NOT DIRECTORY: ");
-    Serial.println(currentFolder);
-    cachedCurrentFolderListJson = "[]";
-    return;
-  }
-
-  File entry;
-
-  while (true)
-  {
-    entry = dir.openNextFile();
-
-    if (!entry)
-      break;
-
-    if (!entry.isDirectory())
-    {
+  // فهرست پخش فیزیکی از تمام پوشه‌های کارت حافظه ساخته می‌شود.
+  auto collectTracks = [&](auto&& self, File& folder, const String& folderPath, uint8_t depth) -> void {
+    if (depth > 8) return;
+    while (true) {
+      File entry = folder.openNextFile();
+      if (!entry) break;
       String name = getFileName(entry.name());
-
-      if (isMP3(name))
-      {
-        String path;
-
-        if (currentFolder == "/")
-          path = "/" + name;
-        else
-          path = currentFolder + "/" + name;
-
-        if (playlistCount < MAX_PLAYLIST)
-        {
-          playlist[playlistCount] = path;
-
-          playlistCount++;
-        }
+      String childPath = (folderPath == "/") ? "/" + name : folderPath + "/" + name;
+      if (entry.isDirectory()) {
+        entry.close();
+        File subDir = SD.open(childPath);
+        if (subDir && subDir.isDirectory()) self(self, subDir, childPath, depth + 1);
+        if (subDir) subDir.close();
+      } else {
+        if (isMP3(name) && playlistCount < MAX_PLAYLIST) playlist[playlistCount++] = childPath;
+        entry.close();
       }
     }
-
-    entry.close();
-  }
-
-  dir.close();
+  };
+  collectTracks(collectTracks, rootDir, "/", 0);
+  rootDir.close();
 
   sortPlaylist();
 
@@ -1938,9 +1911,9 @@ select{border-color:#c9bea4!important;color-scheme:light}
         <div class="volhead"><label><input class="section-enable" id="seekEnable" type="checkbox" checked> موقعیت پخش موسیقی</label><strong id="homePtime">00:00 / 00:00</strong></div>
         <div class="home-seek-row"><input id="homeSeekbar" type="range" min="0" max="100" step="1" value="0" aria-label="جابه‌جایی در موسیقی"><button id="homeSpeed" type="button" class="speed-chip" aria-label="تغییر سرعت پخش">1×</button></div>
         <div class="hint">سرعت‌های قابل انتخاب: ۰٫۵×، ۱×، ۱٫۵× و ۲×.</div>
-        <div class="volhead"><label><input class="section-enable" id="volumeEnable" type="checkbox" checked> بلندی صدا (۰ تا ۳۸۰٪)</label><strong id="vv">—</strong></div>
-        <input id="vol" class="volume-range" type="range" min="0" max="380" step="1" value="25" aria-label="بلندی صدا">
-        <div class="hint">حداکثر تقویت دیجیتال به ۱۲۰٪ محدود شده است.</div>
+        <div class="volhead"><label><input class="section-enable" id="volumeEnable" type="checkbox" checked> بلندی صدا (۰ تا ۱۰۰)</label><strong id="vv">—</strong></div>
+        <input id="vol" class="volume-range" type="range" min="0" max="100" step="1" value="12" aria-label="بلندی صدا">
+        <div class="hint">مقیاس رابط ۰ تا ۱۰۰ است؛ مقدار ۱۰۰ معادل تقویت دیجیتال ۲۰۰٪ است.</div>
         <div id="relaySectionHead" class="quick-relay-head"><label><input class="section-enable" id="relayEnable" type="checkbox" checked> کنترل دستی رله‌ها</label></div>
         <div id="quickRelays" class="quick-relay-grid"><div class="empty">در حال دریافت نام رله‌ها…</div></div>
         <div class="quick-relay-head"><label><input class="section-enable" id="eqLock" type="checkbox" checked> قفل تنظیمات اکولایزر</label></div><div class="volhead"><label for="eqbass">بیس</label><strong id="eqbv">0 dB</strong></div><input id="eqbass" type="range" min="-12" max="12" value="0" step="1"><div class="volhead"><label for="eqmid">میدرنج</label><strong id="eqmv">0 dB</strong></div><input id="eqmid" type="range" min="-12" max="12" value="0" step="1"><div class="volhead"><label for="eqtreble">تریبل</label><strong id="eqtv">0 dB</strong></div><input id="eqtreble" type="range" min="-12" max="12" value="0" step="1"><button id="eqreset" class="primary">ریست اکولایزر</button>
@@ -1955,8 +1928,8 @@ select{border-color:#c9bea4!important;color-scheme:light}
     <article class="card"><div class="sectionhead"><h2>انتخاب موسیقی</h2><button onclick="location.hash='#files'">مرور پوشه‌ها</button></div><div id="playerlist" class="list"><div class="empty">برای انتخاب موسیقی، کارت حافظه را باز کنید.</div></div></article>
   </section>
   <section id="alarms" class="pg">
-    <article class="card"><h2>ساعت دستگاه</h2><div id="alban" class="banner">در حال بررسی ساعت…</div><form id="clockform" class="formrow"><div class="field full"><label for="clockdt">تاریخ و ساعت</label><input id="clockdt" name="dt" type="datetime-local" required></div><button class="primary" type="submit">تنظیم ساعت دستگاه</button></form><p class="note">برای حفظ ساعت پس از قطع برق، ماژول DS3231 باید نصب باشد.</p></article>
-    <article class="card"><h2>افزودن زنگ</h2><form id="alarmform" class="formrow"><div class="field"><label>نام زنگ</label><input name="alarmName" maxlength="48" value="زنگ جدید" required></div><div class="field"><label>ساعت شروع برنامه و گروه رله</label><input name="alarmTime" type="time" required></div><div class="field"><label>موسیقی (اختیاری برای برنامه رله‌ای)</label><select id="alarmFile" name="alarmFile"><option value="">در حال بارگذاری فایل‌ها…</option></select></div><div class="field"><label>ساعت پایان گروه رله</label><input name="relayEndTime" type="time"></div><div class="field full"><label>رله‌های این برنامه</label><div class="modes"><label><input type="checkbox" name="r0"> <span id="relayLabel0">رله ۱</span></label><label><input type="checkbox" name="r1"> <span id="relayLabel1">رله ۲</span></label><label><input type="checkbox" name="r2"> <span id="relayLabel2">رله ۳</span></label><label><input type="checkbox" name="r3"> <span id="relayLabel3">رله ۴</span></label><label><input type="checkbox" name="r4"> <span id="relayLabel4">رله ۵</span></label><label><input type="checkbox" name="r5"> <span id="relayLabel5">رله ۶</span></label><label><input type="checkbox" name="r6"> <span id="relayLabel6">رله ۷</span></label><label><input type="checkbox" name="r7"> <span id="relayLabel7">رله ۸</span></label></div></div><div class="field"><label>الگو</label><select name="schedule" id="schedule"><option value="daily">هر روز</option><option value="workdays">شنبه تا چهارشنبه</option><option value="weekend">پنجشنبه و جمعه</option><option value="custom">روزهای انتخابی</option><option value="once">یک‌بار در تاریخ مشخص</option></select></div><div class="field" id="datefield" hidden><label>تاریخ زنگ یک‌باره</label><input name="alarmDate" type="date"></div><div class="field"><label>تعداد پخش (۱ تا ۲۰)</label><input name="alarmRepeat" type="number" min="1" max="20" value="1" required></div><div class="field"><label>صدای زنگ (۰ تا ۳۸۰٪)</label><input name="alarmGain" type="number" min="0" max="380" step="1" value="50" required></div><div class="field"><label><input name="alarmEnabled" type="checkbox" checked> فعال باشد</label></div><div id="customdays" class="field full" hidden><label>روزهای هفته (شنبه تا جمعه)</label><div class="modes"><label><input type="checkbox" name="d0" checked> ش</label><label><input type="checkbox" name="d1" checked> ی</label><label><input type="checkbox" name="d2" checked> د</label><label><input type="checkbox" name="d3" checked> س</label><label><input type="checkbox" name="d4" checked> چ</label><label><input type="checkbox" name="d5"> پ</label><label><input type="checkbox" name="d6"> ج</label></div></div><button class="uploadbtn" type="submit">ذخیره زنگ</button></form></article>
+    <article class="card"><h2>ساعت دستگاه</h2><div id="alban" class="banner">در حال بررسی ساعت…</div><form id="clockform" class="formrow"><div class="field full"><label for="clockdt">تاریخ و ساعت</label><input id="clockdt" name="dt" type="datetime-local" step="1" required></div><button class="primary" type="submit">تنظیم ساعت دستگاه</button></form><p class="note">برای حفظ ساعت پس از قطع برق، ماژول DS3231 باید نصب باشد.</p></article>
+    <article class="card"><h2>افزودن زنگ</h2><form id="alarmform" class="formrow"><div class="field"><label>نام زنگ</label><input name="alarmName" maxlength="48" value="زنگ جدید" required></div><div class="field"><label>ساعت شروع برنامه و گروه رله</label><input name="alarmTime" type="time" step="1" required></div><div class="field"><label>موسیقی (اختیاری برای برنامه رله‌ای)</label><select id="alarmFile" name="alarmFile"><option value="">در حال بارگذاری فایل‌ها…</option></select></div><div class="field"><label>ساعت پایان گروه رله</label><input name="relayEndTime" type="time" step="1"></div><div class="field full"><label>رله‌های این برنامه</label><div class="modes"><label><input type="checkbox" name="r0"> <span id="relayLabel0">رله ۱</span></label><label><input type="checkbox" name="r1"> <span id="relayLabel1">رله ۲</span></label><label><input type="checkbox" name="r2"> <span id="relayLabel2">رله ۳</span></label><label><input type="checkbox" name="r3"> <span id="relayLabel3">رله ۴</span></label><label><input type="checkbox" name="r4"> <span id="relayLabel4">رله ۵</span></label><label><input type="checkbox" name="r5"> <span id="relayLabel5">رله ۶</span></label><label><input type="checkbox" name="r6"> <span id="relayLabel6">رله ۷</span></label><label><input type="checkbox" name="r7"> <span id="relayLabel7">رله ۸</span></label></div></div><div class="field"><label>الگو</label><select name="schedule" id="schedule"><option value="daily">هر روز</option><option value="workdays">شنبه تا چهارشنبه</option><option value="weekend">پنجشنبه و جمعه</option><option value="custom">روزهای انتخابی</option><option value="once">یک‌بار در تاریخ مشخص</option></select></div><div class="field" id="datefield" hidden><label>تاریخ زنگ یک‌باره</label><input name="alarmDate" type="date"></div><div class="field"><label>تعداد پخش (۱ تا ۲۰)</label><input name="alarmRepeat" type="number" min="1" max="20" value="1" required></div><div class="field"><label>صدای زنگ (۰ تا ۳۸۰٪)</label><input name="alarmGain" type="number" min="0" max="380" step="1" value="50" required></div><div class="field"><label><input name="alarmEnabled" type="checkbox" checked> فعال باشد</label></div><div id="customdays" class="field full" hidden><label>روزهای هفته (شنبه تا جمعه)</label><div class="modes"><label><input type="checkbox" name="d0" checked> ش</label><label><input type="checkbox" name="d1" checked> ی</label><label><input type="checkbox" name="d2" checked> د</label><label><input type="checkbox" name="d3" checked> س</label><label><input type="checkbox" name="d4" checked> چ</label><label><input type="checkbox" name="d5"> پ</label><label><input type="checkbox" name="d6"> ج</label></div></div><button class="uploadbtn" type="submit">ذخیره زنگ</button></form></article>
     <article class="card"><h2>زنگ‌های ذخیره‌شده</h2><div id="allist" class="list"><div class="empty">در حال بارگذاری…</div></div></article>
   </section>
   <section id="files" class="pg">
@@ -2027,15 +2000,15 @@ $('#setRtcClock')?.addEventListener('click',async()=>{const date=$('#manualRtcDa
 async function status(){try{const r=await req('/api/status');if(!r.ok)throw Error('status');S=await r.json();fails=0;setConn(true,'متصل');renderHome();if(page==='settings'){renderSettings()}}catch(e){fails++;if(fails>1)S=null;setConn(false,fails>1?'ارتباط با ESP32 قطع است':'در انتظار ESP32…');renderHome()}}
 async function loadTime(){try{const r=await req('/api/time');tmOK=r.ok;TM=r.ok?await r.json():null;deviceClockSyncMs=TM?performance.now():0}catch(e){tmOK=false;TM=null;deviceClockSyncMs=0}updateHeaderClock();if(page==='home')renderHome()}
 function mmss(ms){ms=Math.max(0,Math.floor((Number(ms)||0)/1000));return String(Math.floor(ms/60)).padStart(2,'0')+':'+String(ms%60).padStart(2,'0')}
-function setVolTint(el){if(!el)return;el.style.background='linear-gradient(90deg,#319b65 0%,#319b65 39.474%,#e69a2d 39.474%,#e69a2d 46.053%,#cf4545 46.053%,#cf4545 100%)'}
-async function setWebVolume(value){value=Math.max(0,Math.min(380,Number(value)||0));try{let r=await req('/volume?v='+value);if(r.status===409){if(!confirm('بلندی صدا از ۲۰۰٪ بیشتر می‌شود. بالاتر از ۲۰۰٪ ممکن است باعث خش‌خش، وزوز و افت کیفیت صدا شود. با مسئولیت خودتان ادامه می‌دهید؟')){await status();if(S){if($('#vol'))$('#vol').value=S.volume;if($('#pvol'))$('#pvol').value=S.volume;}return false;}r=await req('/volume?v='+value+'&confirm=1')}if(!r.ok)throw Error('volume');await status();return true}catch(_){toast('تغییر بلندی صدا ناموفق بود',true);return false}}
+function setVolTint(el){if(!el)return;el.style.background='linear-gradient(90deg,#319b65 0%,#319b65 75%,#e69a2d 75%,#e69a2d 87.5%,#cf4545 87.5%,#cf4545 100%)'}
+async function setWebVolume(value){value=Math.max(0,Math.min(100,Number(value)||0));try{let r=await req('/volume?v='+value);if(r.status===409){if(!confirm('بلندی صدا از ۲۰۰٪ بیشتر می‌شود. بالاتر از ۲۰۰٪ ممکن است باعث خش‌خش، وزوز و افت کیفیت صدا شود. با مسئولیت خودتان ادامه می‌دهید؟')){await status();if(S){if($('#vol'))$('#vol').value=S.volume;if($('#pvol'))$('#pvol').value=S.volume;}return false;}r=await req('/volume?v='+value+'&confirm=1')}if(!r.ok)throw Error('volume');await status();return true}catch(_){toast('تغییر بلندی صدا ناموفق بود',true);return false}}
 function renderHome(){const ok=!!S;const gp=$('#globalPlayPause');if(gp){gp.textContent=ok&&S.playing?'Ⅱ':'▶';gp.setAttribute('aria-label',ok&&S.playing?'مکث موسیقی':'پخش موسیقی');gp.title=ok&&S.playing?'مکث':'پخش'}if(ok){const dur=Number(S.durationMs)||0,pos=Number(S.positionMs)||0;const bar=$('#homeSeekbar');if(bar&&document.activeElement!==bar)bar.value=dur?Math.min(100,Math.round(pos*100/dur)):0;const tm=$('#homePtime');if(tm)tm.textContent=mmss(pos)+' / '+mmss(dur);const sp=$('#homeSpeed');if(sp)sp.textContent=(Number(S.speed)||1)+'×';const relayMask=Number(S.relayMask)||0;$$('#quickRelays button[data-quick-relay]').forEach(b=>{const active=(relayMask&(1<<Number(b.dataset.quickRelay)))!==0;b.classList.toggle('on',active);b.setAttribute('aria-pressed',active?'true':'false')})}if($('#seekbar')&&ok){const dur=Number(S.durationMs)||0,pos=Number(S.positionMs)||0;if(document.activeElement!==$('#seekbar'))$('#seekbar').value=dur?Math.min(100,Math.round(pos*100/dur)):0;$('#ptime').textContent=mmss(pos)+' / '+mmss(dur)}if($('#eqLock'))$('#eqLock').checked=window.eqLocked!==false;if($('#eqbass')&&ok){if(document.activeElement!==$('#eqbass'))$('#eqbass').value=S.bass||0;if(document.activeElement!==$('#eqmid'))$('#eqmid').value=S.mid||0;if(document.activeElement!==$('#eqtreble'))$('#eqtreble').value=S.treble||0;$('#eqbv').textContent=($('#eqbass').value>0?'+':'')+$('#eqbass').value+' dB';$('#eqmv').textContent=($('#eqmid').value>0?'+':'')+$('#eqmid').value+' dB';$('#eqtv').textContent=($('#eqtreble').value>0?'+':'')+$('#eqtreble').value+' dB'}$('#trk').textContent=ok?(S.track||'هیچ ترکی پخش نمی‌شود'):'—';$('#st').textContent=ok?(S.playing?'در حال پخش':S.paused?'در مکث':'متوقف'):'وضعیت نامشخص';if($('#ptrk'))$('#ptrk').textContent=ok?(S.track||'موسیقی انتخاب نشده'):'—';const playingNow=!!(ok&&S.playing&&!S.paused);const iconPath=playingNow?'M6 4h4v16H6z M14 4h4v16h-4z':'M7 4 20 12 7 20z';const ti=$('#transportIcon');if(ti)ti.innerHTML='<path d="'+iconPath+'"/>';const globalBtn=$('#globalPlayPause');if(globalBtn){globalBtn.textContent=playingNow?'Ⅱ':'▶';globalBtn.setAttribute('aria-label',playingNow?'مکث موسیقی':'پخش موسیقی');globalBtn.title=playingNow?'مکث موسیقی':'پخش موسیقی'}const ti2=$('.transportIcon2');if(ti2)ti2.innerHTML='<path d="'+iconPath+'"/>';if(ok&&S.track){const key=S.trackPath||S.track;if(window.coverKey!==key){window.coverKey=key;['coverArt','playerCoverArt'].forEach(id=>{const im=$('#'+id);if(im){im.onload=()=>{im.hidden=false;im.parentElement.classList.remove('no-cover')};im.onerror=()=>{im.hidden=true;im.parentElement.classList.add('no-cover')};im.hidden=false;im.parentElement.classList.remove('no-cover');im.src='/cover?v='+Date.now()}})}}else{window.coverKey='';['coverArt','playerCoverArt'].forEach(id=>{const im=$('#'+id);if(im){im.hidden=true;im.parentElement.classList.add('no-cover')}})}if($('#pst'))$('#pst').textContent=ok?(S.playing?'در حال پخش':S.paused?'در مکث':'متوقف'):'وضعیت نامشخص';if($('#pvol')&&ok&&document.activeElement!==$('#pvol'))$('#pvol').value=S.volume;if($('#pvv'))$('#pvv').textContent=ok?fa(S.volume)+'٪':'—';$$('#modes button').forEach((b,i)=>b.classList.toggle('on',ok&&S.mode===i));if(ok&&document.activeElement!==$('#vol'))$('#vol').value=S.volume;$('#vv').textContent=ok?fa(S.volume)+'٪':'—';if($('#pvol'))setVolTint($('#pvol'));if($('#vol'))setVolTint($('#vol'));$$('.ctl button,#modes button,#vol').forEach(b=>b.disabled=!ok);applySectionLocks();const dl=$('#sys');dl.replaceChildren();const row=(k,v)=>dl.append(h('dt',{},k),h('dd',{},v));row('اتصال',$('#conn').textContent);if(ok){row('پوشه فعال',S.folder||'/');row('تعداد فایل‌های صوتی',fa(S.count||0));row('کارت حافظه',S.sdTotal!=null?`${fa(S.sdUsed)} از ${fa(S.sdTotal)} مگابایت`:'اطلاعات ظرفیت موجود نیست');if(S.upload)row('بارگذاری','در حال انجام')}row('ساعت و تاریخ',tmText())}
 async function act(path){try{const r=await req(path);if(!r.ok)throw Error('request');await status();if(/^\/(play|next|prev|playfile)/.test(path)&&S&&!S.playing&&!S.paused)toast('پخش آغاز نشد؛ فایل یا فهرست پخش را بررسی کنید',true)}catch(e){toast('درخواست ناموفق بود؛ ارتباط ESP32 را بررسی کنید',true)}}
 $$('.ctl button').forEach(b=>b.addEventListener('click',()=>act(b.dataset.a)));
 if($('#pvol')){$('#pvol').addEventListener('change',async e=>{await setWebVolume(e.target.value)})}
 $$('#modes button').forEach(b=>b.addEventListener('click',()=>act('/mode?m='+b.dataset.m)));
 $('#vol').addEventListener('input',e=>{$('#vv').textContent=fa(e.target.value)+'٪';setVolTint(e.target)});if($('#pvol'))$('#pvol').addEventListener('input',e=>setVolTint(e.target));
-$('#vol').addEventListener('change',async e=>{const v=Math.min(380,Math.max(0,+e.target.value));await setWebVolume(v);if(S&&S.volume!==v)toast('مقدار اعمال‌شده: '+fa(S.volume)+'٪',true)});
+$('#vol').addEventListener('change',async e=>{const v=Math.min(100,Math.max(0,+e.target.value));await setWebVolume(v);if(S&&S.volume!==v)toast('مقدار اعمال‌شده: '+fa(S.volume)+'٪',true)});
 function fmt(b){return b==null?'':b<1024?fa(b)+' B':b<1048576?fa(Math.round(b/1024))+' KB':fa((b/1048576).toFixed(1))+' MB'}
 function full(n){return (F==='/'?'':F)+'/'+n}
 async function fileOp(url){try{const r=await req(url);if(!r.ok)throw Error(await r.text());await loadFiles(F);toast('عملیات فایل انجام شد')}catch(e){toast('عملیات انجام نشد: '+(e.message||'خطا'),true)}}function GenDownload(path){location.href='/download?path='+encodeURIComponent(path)}
@@ -2142,7 +2115,7 @@ function secNode(tag,cls,txt){const n=document.createElement(tag);if(cls)n.class
 function secAction(label,fn){const b=secNode('button','',label);if(label.includes('حذف'))b.classList.add('danger');b.type='button';b.addEventListener('click',fn);return b}
 function secTypeLabel(t){return t==='phone'?'موبایل':t==='laptop'?'لپ‌تاپ':t==='tablet'?'تبلت':'سایر'}
 async function secAdminWizard(mac,mode,x={}){const dlg=$('#secAdminWizard'),identity=$('#secWizardIdentity'),password=$('#secWizardPassword'),name=$('#secWizardName'),surname=$('#secWizardSurname'),pw=$('#secWizardPw');$('#secWizardTitle').textContent=mode==='login'?'ورود به‌عنوان مدیر':(mode==='first'?'ثبت اولین مدیر':'افزودن مدیر');$('#secWizardPasswordNote').textContent=mode==='first'?'برای مدیر اصلی یک رمز عبور جدید انتخاب کنید؛ این رمز برای ورود مدیران استفاده می‌شود.':mode==='login'?'رمز مشترک مدیریت را وارد کنید.':'رمز مشترک فعلی مدیران را وارد کنید.';$('#secWizardPw').autocomplete=mode==='first'?'new-password':'current-password';name.value=x.adminName||'';surname.value=x.adminSurname||'';pw.value='';identity.hidden=false;password.hidden=true;return new Promise(resolve=>{let settled=false;const finish=v=>{if(settled)return;settled=true;dlg.close();resolve(v)};$('#secWizardCancel').onclick=()=>finish(false);$('#secWizardNext').onclick=()=>{name.value=name.value.trim();surname.value=surname.value.trim();if(!name.value){toast('نام مدیر الزامی است',true);name.focus();return}identity.hidden=true;password.hidden=false;pw.focus()};$('#secWizardBack').onclick=()=>{password.hidden=true;identity.hidden=false;name.focus()};$('#secWizardSubmit').onclick=async()=>{if(!pw.value){toast('رمز مشترک مدیران را وارد کنید',true);pw.focus();return}const path=mode==='login'?'/api/security/login':'/api/security/enroll';try{const r=await secCall(path,{mac,name:name.value.trim(),surname:surname.value.trim(),password:pw.value,remember:localStorage.getItem('padh_admin_ask_each')==='1'?'0':'1'});const v=await r.json();if(!r.ok)throw Error(v.error||'request_failed');if(v.token)secStoreToken(v.token);finish(true);toast(mode==='login'?'ورود مدیر با موفقیت انجام شد':mode==='first'?'اولین مدیر ثبت شد':'مدیر جدید اضافه شد');secRefresh()}catch(e){const messages={wrong_admin_password:'رمز مدیریت اشتباه است.',device_not_admin:'این دستگاه در فهرست مدیران ثبت نشده است؛ ابتدا باید توسط مدیر اضافه شود.',device_not_connected:'این دستگاه به شبکه متصل نیست.',wrong_security_password:'رمز مشترک مدیران اشتباه است.',invalid_admin_password:'رمز باید بین ۴ تا ۳۲ نویسه باشد.',device_not_connected:'این دستگاه دیگر به شبکه متصل نیست.',admin_name_required:'نام مدیر الزامی است.',save_failed:'ذخیره اطلاعات مدیر ناموفق بود.',already_admin:'این دستگاه از قبل مدیر است.'};toast(messages[e.message]||'عملیات مدیر ناموفق بود؛ اطلاعات را بررسی کنید.',true)}};dlg.showModal()})}
-function secAccessDialog(mac,x){const defs=[['پخش و کنترل موسیقی و برنامه‌های صوتی',1],['مشاهده فایل‌های کارت حافظه',2],['مدیریت فایل‌ها: بارگذاری، حذف و تغییر نام',4],['مدیریت زنگ‌ها و آلارم‌ها',8],['کنترل رله‌ها و برنامه‌های زمان‌بندی',16],['تنظیمات دستگاه و نمایشگر',32],['تنظیمات شبکه و امنیت',64]],dlg=document.createElement('dialog');dlg.className='security-access-dialog';dlg.append(secNode('h3','','دسترسی‌های دستگاه: '+(x.name||mac)));const role=document.createElement('input');role.maxLength=32;role.value=x.role||'کاربر عادی';role.placeholder='عنوان نقش (اختیاری)';dlg.append(role);const checks=[];for(const [label,bit] of defs){const line=secNode('label','security-permission-line'),cb=document.createElement('input');cb.type='checkbox';cb.checked=((Number(x.permissions)||0)&bit)!==0;line.append(cb,document.createTextNode(label));dlg.append(line);checks.push([cb,bit])}const actions=secNode('div','dialog-actions');actions.append(secAction('ذخیره دسترسی‌ها',async()=>{let mask=0;for(const [cb,bit] of checks)if(cb.checked)mask|=bit;try{const r=await secCall('/api/security/permissions',{mac,role:role.value.trim()||'کاربر عادی',permissions:String(mask)}),v=await r.json();if(!r.ok||!v.ok)throw Error();dlg.close();dlg.remove();toast('دسترسی‌ها ذخیره شد');secRefresh()}catch(e){toast('ذخیره دسترسی‌ها ناموفق بود',true)}}),secAction('انصراف',()=>{dlg.close();dlg.remove()}));dlg.append(actions);document.body.append(dlg);dlg.showModal()}
+function secAccessDialog(mac,x){const defs=[['پخش و کنترل موسیقی و برنامه‌های صوتی',1],['مشاهده فایل‌های کارت حافظه',2],['مدیریت فایل‌ها: بارگذاری، حذف و تغییر نام',4],['مدیریت زنگ‌ها و آلارم‌ها',8],['کنترل رله‌ها و برنامه‌های زمان‌بندی',16],['تنظیمات دستگاه و نمایشگر',32],['تنظیمات شبکه و امنیت',64],['تنظیم ساعت دستگاه',128]],dlg=document.createElement('dialog');dlg.className='security-access-dialog';dlg.append(secNode('h3','','دسترسی‌های دستگاه: '+(x.name||mac)));const role=document.createElement('input');role.maxLength=32;role.value=x.role||'کاربر عادی';role.placeholder='عنوان نقش (اختیاری)';dlg.append(role);const checks=[];for(const [label,bit] of defs){const line=secNode('label','security-permission-line'),cb=document.createElement('input');cb.type='checkbox';cb.checked=((Number(x.permissions)||0)&bit)!==0;line.append(cb,document.createTextNode(label));dlg.append(line);checks.push([cb,bit])}const actions=secNode('div','dialog-actions');actions.append(secAction('ذخیره دسترسی‌ها',async()=>{let mask=0;for(const [cb,bit] of checks)if(cb.checked)mask|=bit;try{const r=await secCall('/api/security/permissions',{mac,role:role.value.trim()||'کاربر عادی',permissions:String(mask)}),v=await r.json();if(!r.ok||!v.ok)throw Error();dlg.close();dlg.remove();toast('دسترسی‌ها ذخیره شد');secRefresh()}catch(e){toast('ذخیره دسترسی‌ها ناموفق بود',true)}}),secAction('انصراف',()=>{dlg.close();dlg.remove()}));dlg.append(actions);document.body.append(dlg);dlg.showModal()}
 function secMenu(mac,x){const d=secNode('details','file-menu'),sum=secNode('summary','','⋮'),box=secNode('div','file-actions');d.append(sum,box);const admin=!!secGetToken();if(admin&&x.known)box.append(secAction('ویرایش نام و نوع',async()=>{const name=prompt('نام این دستگاه را وارد کنید:',x.name||'');if(name===null)return;const type=prompt('نوع دستگاه: phone / laptop / tablet / other',x.type||'other');if(type===null)return;const r=await secCall('/api/security/device',{mac,action:'save',name,type});if(r.ok)secRefresh();else toast('ذخیره دستگاه ناموفق بود',true)}));if(x.admin&&x.connected!==false)box.append(secAction('ورود به‌عنوان مدیر',()=>secAdminWizard(mac,'login',x)));if(x.admin&&admin)box.append(secAction('حذف از مدیران',async()=>{if(confirm('این دستگاه از مدیران حذف شود؟')){const r=await secCall('/api/security/admin/delete',{mac});if(r.ok)secRefresh();else toast('حذف مدیر ناموفق بود',true)}}));else if(x.adminCount===0&&x.connected!==false)box.append(secAction('ثبت اولین مدیر',()=>secAdminWizard(mac,'first',{})));else if(!x.admin&&x.connected!==false)box.append(secAction('افزودن مدیر',()=>secAdminWizard(mac,'add',{})));if(admin&&!x.admin){for(const [flag,list,label] of [['white','white','فهرست سفید'],['black','black','فهرست سیاه'],['employee','employee','فهرست کارمندان']])box.append(secAction((x[flag]?'حذف از ':'افزودن به ')+label,async()=>{const r=await secCall('/api/security/mac',{mac,list,action:x[flag]?'remove':'add'}),v=await r.json().catch(()=>({}));if(r.ok&&v.ok){toast((x[flag]?'از ':'به ')+label+' تغییر کرد.');secRefresh()}else{const errors={list_full:'ظرفیت این فهرست تکمیل است.',storage_write_failed:'ذخیره تغییر در حافظه دستگاه ناموفق بود.',invalid_device_or_list:'دستگاه یا فهرست انتخاب‌شده معتبر نیست.',admin_required:'نشست مدیر معتبر نیست؛ دوباره وارد شوید.'};toast(errors[v.error]||('تغییر عضویت انجام نشد: '+(v.error||('HTTP '+r.status))),true)}}));if(x.known&&x.employee)box.append(secAction('مدیریت دسترسی‌ها',()=>secAccessDialog(mac,x)));}if(admin&&x.known)box.append(secAction('حذف از دستگاه‌های ذخیره‌شده',async()=>{if(confirm('فقط نام، نوع و اطلاعات ذخیره‌شده این دستگاه از حافظه ESP32 حذف شود؟ اتصال Wi-Fi و عضویت در فهرست‌های سفید، سیاه و کارمندان تغییر نمی‌کند.')){const r=await secCall('/api/security/device',{mac,action:'delete'});if(r.ok)secRefresh();else toast('حذف دستگاه ناموفق بود',true)}}));return d}
 async function secRefresh(){await secEnsureRememberedAdmin();try{const r=await secCall('/api/security/stations');if(!r.ok)throw Error();const d=await r.json();$('#secPublicSSID').textContent=d.ssid||'—';$('#secAdminHint').textContent=d.adminCount===0?'هنوز مدیری ثبت نشده است؛ اولین مدیر را از منوی سه‌نقطه دستگاه خود ثبت کنید.':'برای ورود، منوی سه‌نقطه دستگاهی را که مدیر است باز کنید.';
  const c=$('#secConnected');c.replaceChildren();if(!d.stations.length)c.append(secNode('div','empty','در حال حاضر دستگاهی متصل نیست.'));
@@ -2390,7 +2363,7 @@ void handleMode()
 
 bool requestVolume(float gain)
 {
-  gain=constrain(gain,0.0f,3.8f);
+  gain=constrain(gain,0.0f,2.0f);
   float previous; portENTER_CRITICAL(&volumeTargetMux); previous=joystickVolumeTarget; joystickVolumeTarget=gain; portEXIT_CRITICAL(&volumeTargetMux);
   AudioCommand c={}; c.type=AC_SET_VOLUME; c.gain=gain;
   if(queueAudioCommand(c,10)) return true;
@@ -2416,12 +2389,8 @@ void handleVolume()
 
   int value = webServer.arg("v").toInt();
 
-  value = constrain(value, 0, 380);
-  if(value>200 && webServer.arg("confirm")!="1"){
-    webServer.send(409,"application/json","{\"ok\":false,\"reason\":\"high_volume_confirmation_required\"}");
-    return;
-  }
-  if(!requestVolume(value / 100.0f)){ webServer.send(503,"application/json","{\"ok\":false,\"reason\":\"audio-queue-full\"}"); return; }
+  value = constrain(value, 0, 100);
+  if(!requestVolume(value * 2.0f / 100.0f)){ webServer.send(503,"application/json","{\"ok\":false,\"reason\":\"audio-queue-full\"}"); return; }
 
   Serial.print("[WEB] VOLUME = ");
   Serial.print(value);
@@ -3086,7 +3055,7 @@ void handleApiStatus()
     ",\"index\":" + String(currentIndex) +
     ",\"count\":" + String(playlistCount) +
     ",\"mode\":" + String((int)playMode) +
-    ",\"volume\":" + String((int)round(volumeGain * 100.0f)) +
+    ",\"volume\":" + String((int)round(volumeGain * 50.0f)) +
     ",\"positionMs\":" + String((uint32_t)(seekBaseMs + ((playing && !paused) ? (uint32_t)((millis()-trackStartedMs)*playbackSpeed) : 0))) +
     ",\"durationMs\":" + String(trackDurationMs) +
     ",\"speed\":" + String(playbackSpeed,1) +
@@ -3572,7 +3541,7 @@ void setupWebServer()
   webServer.on("/api/relay-groups", HTTP_GET, [](){if(!needPermission(SEC_PERM_RELAYS))return;handleApiRelayGroups();});
   webServer.on("/api/mp3", HTTP_GET, [](){if(!needPermission(SEC_PERM_FILE_READ))return;handleApiMp3();});
   webServer.on("/api/all-files", HTTP_GET, [](){if(!needPermission(SEC_PERM_FILE_READ))return;handleApiAllFilesLocked();});
-  webServer.on("/clock", HTTP_POST, [](){if(!needPermission(SEC_PERM_SETTINGS))return;handleClockPost();});
+  webServer.on("/clock", HTTP_POST, [](){if(!needPermission(SEC_PERM_CLOCK))return;handleClockPost();});
 
   // SD-backed routes take the mutex only for the duration of their handler.
   webServer.on("/folder", HTTP_GET, [](){if(!needPermission(SEC_PERM_FILE_READ))return;handleFolderLocked();});
@@ -3836,7 +3805,7 @@ void drawMusicTftScreen(bool force=false){
   int status=playing&&!paused?1:paused?2:0;
   if(status!=tftCachedStatus){tft.fillRect(x+7,91,88,15,TFT_BLACK);tft.setTextSize(1);tft.setCursor(x+8,94);tft.setTextColor(status==1?TFT_GREEN:status==2?TFT_YELLOW:TFT_LIGHTGREY,TFT_BLACK);tft.print(status==1?"PLAYING":status==2?"PAUSED":"STOPPED");
     int cy=124,cx=x+w/2+24;tft.fillRect(cx-10,cy-10,20,20,TFT_BLACK);tft.setTextColor(TFT_WHITE,TFT_BLACK);tft.setTextSize(2);tft.setCursor(cx-5,116);tft.print(status==1?"||":">");tftCachedStatus=status;}
-  int volumePct=(int)round(volumeGain*100.0f);if(volumePct!=tftCachedVolume){tft.fillRect(x+w-60,91,55,15,TFT_BLACK);tft.setTextSize(1);tft.setTextColor(TFT_WHITE,TFT_BLACK);tft.setCursor(x+w-62,94);tft.print("VOL ");tft.print(volumePct);tft.print('%');tftCachedVolume=volumePct;}
+  int volumePct=(int)round(volumeGain*50.0f);if(volumePct!=tftCachedVolume){tft.fillRect(x+w-60,91,55,15,TFT_BLACK);tft.setTextSize(1);tft.setTextColor(TFT_WHITE,TFT_BLACK);tft.setCursor(x+w-62,94);tft.print("VOL ");tft.print(volumePct);tft.print('%');tftCachedVolume=volumePct;}
   int trackNo=currentIndex>=0?currentIndex+1:0;if(trackNo!=tftCachedTrackNo){tft.fillRect(x+43,203,90,15,TFT_BLACK);tft.setTextColor(TFT_CYAN,TFT_BLACK);tft.setTextSize(1);tft.setCursor(x+43,207);tft.print(trackNo);tft.print(" / ");tft.print(playlistCount);tftCachedTrackNo=trackNo;}
   uint32_t pos=tftCurrentPosition(now),dur=trackDurationMs;int innerW=w-18;int progressPx=dur?constrain((int)((uint64_t)pos*innerW/dur),0,innerW):0;
   if(tftCachedProgress<0){if(progressPx>0)tft.fillRect(x+9,154,progressPx,6,TFT_CYAN);tftCachedProgress=progressPx;}
@@ -3844,9 +3813,9 @@ void drawMusicTftScreen(bool force=false){
   else if(progressPx<tftCachedProgress)tft.fillRect(x+9+progressPx,154,tftCachedProgress-progressPx,6,TFT_BLACK);
   tftCachedProgress=progressPx;
   uint32_t sec=pos/1000,durSec=dur/1000;if(sec!=tftCachedSecond||durSec!=tftCachedDurationSecond){tft.fillRect(x+7,164,52,13,TFT_BLACK);tft.fillRect(x+w-52,164,48,13,TFT_BLACK);tft.setTextSize(1);tft.setTextColor(TFT_LIGHTGREY,TFT_BLACK);tft.setCursor(x+8,166);tft.print(tftFormatTime(pos));tft.setCursor(x+w-48,166);tft.print(tftFormatTime(dur));tftCachedSecond=sec;tftCachedDurationSecond=durSec;}
-  int maxVolW=w-74;int volumePx=constrain((int)round(volumeGain/3.8f*maxVolW),0,maxVolW);
+  int maxVolW=w-74;int volumePx=constrain((int)round(volumeGain/2.0f*maxVolW),0,maxVolW);
   if(volumePx!=tftCachedVolumePixels){
-    const uint16_t volumeColor=volumeGain>1.0f?padhanisSwap565(tft.color565(235,65,65)):(volumeGain>=0.60f?padhanisSwap565(tft.color565(245,155,35)):TFT_GREEN);
+    const uint16_t volumeColor=volumeGain>1.75f?padhanisSwap565(tft.color565(235,65,65)):(volumeGain>=1.50f?padhanisSwap565(tft.color565(245,155,35)):TFT_GREEN);
     tft.fillRect(x+61,185,maxVolW,7,TFT_BLACK);
     if(volumePx>0)tft.fillRect(x+61,185,volumePx,7,volumeColor);
     tftCachedVolumePixels=volumePx;
@@ -4100,7 +4069,7 @@ void initializeAudioSubsystem(){
   else{clockValid=false;Serial.println("[RTC] DS3231 not detected; automatic reconnect enabled");}
   Preferences volumePrefs;
   if(volumePrefs.begin("padhvol",true)){
-    volumeGain=constrain((float)volumePrefs.getUShort("master",25)/100.0f,0.0f,3.8f);
+    volumeGain=constrain((float)volumePrefs.getUShort("master",25)/100.0f,0.0f,2.0f);
     volumePrefs.end();
   }
   portENTER_CRITICAL(&volumeTargetMux);joystickVolumeTarget=volumeGain;portEXIT_CRITICAL(&volumeTargetMux);
@@ -4184,21 +4153,22 @@ void processJoystick(){
     const bool cand[4]={
       directionEnabled[0]&&y<=(int)trigger[0],
       directionEnabled[1]&&y>=(int)trigger[1],
-      false,
-      x>=(int)trigger[3]
+      directionEnabled[2]&&x<=(int)trigger[2],
+      directionEnabled[3]&&x>=(int)trigger[3]
     };
     int best=-1,bestDelta=-1;
     for(int k=0;k<4;k++)if(cand[k]){
       const int delta=(k<2?ay:ax);
       if(delta>bestDelta){best=k;bestDelta=delta;}
     }
-    if(best==0)dir=2;else if(best==1)dir=-1;else if(best==3)dir=3;
+    if(best==0)dir=2;else if(best==1)dir=3;else if(best==2)dir=-1;else if(best==3)dir=1;
 
     bool neutral=false;
-    const bool anyDirectionActive=cand[0]||cand[1]||cand[3];
-    if(joyLastDirection==2)neutral=(y>=(int)release[0])&&!cand[1]&&!cand[3];
-    else if(joyLastDirection==3)neutral=(x<=(int)release[3])&&!cand[0]&&!cand[1];
-    else if(joyLastDirection==-1)neutral=(y<=(int)release[1])&&!cand[0]&&!cand[3];
+    const bool anyDirectionActive=cand[0]||cand[1]||cand[2]||cand[3];
+    if(joyLastDirection==2)neutral=(y>=(int)release[0])&&!cand[1]&&!cand[2]&&!cand[3];
+    else if(joyLastDirection==3)neutral=(y<=(int)release[1])&&!cand[0]&&!cand[2]&&!cand[3];
+    else if(joyLastDirection==-1)neutral=(x>=(int)release[2])&&!cand[0]&&!cand[1]&&!cand[3];
+    else if(joyLastDirection==1)neutral=(x<=(int)release[3])&&!cand[0]&&!cand[1]&&!cand[2];
     else neutral=!anyDirectionActive&&(ax<=JOY_DEADZONE_X&&ay<=JOY_DEADZONE_Y);
 
     if(neutral){
@@ -4216,23 +4186,23 @@ void processJoystick(){
         wakeTftDisplay();lastValidJoystickActivityMs=now;
         joyLastDirection=dir;joyCandidateDirection=0;joyCandidateSinceMs=0;
         const bool menuBack=(physicalMenuPage!=MENU_CLOSED&&physicalMenuPage!=MENU_CONFIRM)&&
-          ((physicalBackDirection==1&&dir==2)||(physicalBackDirection==2&&dir==-1)||
+          ((physicalBackDirection==1&&dir==2)||(physicalBackDirection==2&&dir==3)||
            (physicalBackDirection==3&&dir==-1)||(physicalBackDirection==4&&dir==1));
-        if(menuBack){const bool wasEditing=(physicalMenuPage==MENU_DISPLAY&&physicalMenuEditing);
-          if(physicalMenuPage==MENU_DISPLAY){if(physicalMenuEditing){physicalMenuEditing=false;saveDisplaySettings();musicUiRedrawPending=true;}else saveDisplaySettings();}
-          if(wasEditing){}else if(physicalMenuPage==MENU_HOME)leavePhysicalMenu();
+        if(menuBack){
+          if(physicalMenuPage==MENU_DISPLAY)saveDisplaySettings();
+          if(physicalMenuPage==MENU_HOME)leavePhysicalMenu();
           else{physicalMenuPage=MENU_HOME;physicalMenuSelection=0;musicUiRedrawPending=true;}
         } else if(physicalMenuPage!=MENU_CLOSED){
-          if(dir==2||dir==3)physicalMenuMove(dir);
+          if(dir==2||dir==3)physicalMenuMove(dir);else physicalMenuChange(dir);
         } else if(relayTftPage){
-          // Relay selection is a vertical eight-item list.
-          
-          if(dir==2)relayTftSelection=(relayTftSelection+7)%8;else if(dir==3)relayTftSelection=(relayTftSelection+1)%8;
-          
+          uint8_t row=relayTftSelection/4,col=relayTftSelection%4;
+          if(dir==-1)col=(col+3)%4;else if(dir==1)col=(col+1)%4;
+          else if(dir==2||dir==3)row=1-row;
+          relayTftSelection=(uint8_t)(row*4+col);
           musicUiRedrawPending=true;
         } else {
-          const int gi=(dir==2?0:1);
-          const uint8_t action=(dir==2)?actionMap[0]:(dir==3)?actionMap[1]:255;
+          const int gi=(dir==2?0:dir==3?1:dir==-1?2:3);
+          const uint8_t action=actionMap[gi];
           selectJoystickAction(action);
           joyVolumeHoldSinceMs=(action==2||action==3)?now:0;
           joyVolumeRepeatMs=0;
@@ -4243,15 +4213,15 @@ void processJoystick(){
       joyCandidateDirection=0;joyCandidateSinceMs=0;
     }
 
-    if(physicalMenuPage==MENU_CLOSED&&!relayTftPage&&(joyLastDirection==2||joyLastDirection==3)&&dir==joyLastDirection){
-      const int gi=joyLastDirection==2?0:1;
+    if(physicalMenuPage==MENU_CLOSED&&!relayTftPage&&joyLastDirection&&dir==joyLastDirection){
+      const int gi=joyLastDirection==2?0:joyLastDirection==3?1:joyLastDirection==-1?2:3;
       const uint8_t action=actionMap[gi];
       if(action==2||action==3){
         if(!joyVolumeHoldSinceMs){joyVolumeHoldSinceMs=now;joyVolumeRepeatMs=0;}
         if(now-joyVolumeHoldSinceMs>=JOY_VOLUME_HOLD_DELAY_MS&&
            (!joyVolumeRepeatMs||now-joyVolumeRepeatMs>=repeatMs)){
           float target;portENTER_CRITICAL(&volumeTargetMux);
-          target=constrain(joystickVolumeTarget+(action==3?JOY_VOLUME_STEP:-JOY_VOLUME_STEP),0.0f,3.8f);
+          target=constrain(joystickVolumeTarget+(action==3?JOY_VOLUME_STEP:-JOY_VOLUME_STEP),0.0f,1.2f);
           portEXIT_CRITICAL(&volumeTargetMux);
           requestPhysicalVolume(target);
           joyVolumeRepeatMs=now;
