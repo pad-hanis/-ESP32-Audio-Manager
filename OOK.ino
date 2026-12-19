@@ -4266,6 +4266,7 @@ void processJoystick(){
           else if(menuAction==1)physicalMenuMove(3);
           else if(menuAction==2)physicalMenuChange(2);
           else if(menuAction==3)physicalMenuChange(3);
+          else if(menuAction==4)physicalMenuSelect();
         } else if(relayTftPage){
           uint8_t row=relayTftSelection/4,col=relayTftSelection%4;
           if(relayAction==0)row=0;
@@ -4340,7 +4341,7 @@ void processJoystick(){
     } else if(clicks==1){
       if(physicalMenuPage!=MENU_CLOSED){
         if(menuMap[4]==4)physicalMenuSelect();
-        else if(menuMap[4]==5)leavePhysicalMenu();
+        else if(menuMap[4]==5){if(physicalMenuPage==MENU_HOME)leavePhysicalMenu();else{if(physicalMenuPage==MENU_DISPLAY)saveDisplaySettings();physicalMenuPage=MENU_HOME;physicalMenuSelection=0;physicalMenuFrameReady=false;musicUiRedrawPending=true;}}
         else if(menuMap[4]==0)physicalMenuMove(2);
         else if(menuMap[4]==1)physicalMenuMove(3);
         else if(menuMap[4]==2)physicalMenuChange(2);
