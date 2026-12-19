@@ -366,7 +366,7 @@ void secPublicReset(){if(!needAdmin())return;if(publicResetRequested||physicalCo
 void secWifi(){if(!needAdmin())return;String n=webServer.arg("ssid"),p=webServer.arg("password");n.trim();if(!n.length()||n.length()>32||(p.length()&&(p.length()<8||p.length()>63))){webServer.send(400,"application/json","{\"ok\":false,\"error\":\"invalid_wifi\"}");return;}String nextPassword=p.length()?p:wifiPassword;if(!securityPrefs.begin("padhsec",false)){webServer.send(500,"application/json","{\"ok\":false,\"error\":\"storage_unavailable\"}");return;}size_t sw=securityPrefs.putString("ssid",n);size_t pw=securityPrefs.putString("wifipw",nextPassword);String savedSsid=securityPrefs.getString("ssid",""),savedPassword=securityPrefs.getString("wifipw","");securityPrefs.end();if(!sw||!pw||savedSsid!=n||savedPassword!=nextPassword){webServer.send(500,"application/json","{\"ok\":false,\"error\":\"storage_write_failed\"}");return;}wifiSsid=n;wifiPassword=nextPassword;wifiRestartPending=true;wifiRestartAt=millis()+6500;webServer.sendHeader("Cache-Control","no-store");webServer.send(202,"application/json","{\"ok\":true,\"reconnect_required\":true,\"restart_delay_ms\":6500}");}
 uint8_t knownDeviceIndex(String m){for(int i=0;i<knownDeviceCount;i++)if(knownDeviceMacs[i]==m)return i;return 255;}
 bool secMacConnected(String m,const wifi_sta_list_t& st){for(int i=0;i<st.num;i++)if(macText(st.sta[i].mac)==m)return true;return false;}
-void secStations(){wifi_sta_list_t st={};wifi_sta_mac_ip_list_t ips={};if(esp_wifi_ap_get_sta_list(&st)!=ESP_OK){webServer.send(503,"application/json","{\"ok\":false}");return;}esp_wifi_ap_get_sta_list_with_ip(&st,&ips);String clientIp=webServer.client().remoteIP().toString(),clientMac=secClientMac();bool fullAccess=adminOK();String j="{\"ok\":true,\"ssid\":\""+jsonEscape(wifiSsid)+"\",\"adminCount\":"+String(fullAccess?adminCount:0)+",\"hasAdmin\":"+String(adminCount?"true":"false")+",\"thisClientIp\":\""+(fullAccess?clientIp:String(""))+"\",\"stations\":[";bool first=true;for(int i=0;i<st.num;i++){String m=macText(st.sta[i].mac);if(!fullAccess&&(!clientMac.length()||m!=clientMac))continue;uint8_t k=knownDeviceIndex(m);int ai=-1;for(int z=0;z<adminCount;z++)if(adminMacs[z]==m){ai=z;break;}String ip=(fullAccess&&i<ips.num)?IPAddress(ips.sta[i].ip.addr).toString():"";if(!first)j+=",";first=false;j+="{\"mac\":\""+m+"\",\"ip\":\""+ip+"\",\"rssi\":"+String(st.sta[i].rssi)+",\"admin\":"+String(ai>=0?"true":"false")+",\"adminName\":\""+(fullAccess&&ai>=0?jsonEscape(adminNames[ai]):"")+"\",\"adminSurname\":\""+(fullAccess&&ai>=0?jsonEscape(adminSurnames[ai]):"")+"\",\"name\":\""+(fullAccess&&k<24?jsonEscape(knownDeviceNames[k]):"")+"\",\"type\":\""+(fullAccess&&k<24?jsonEscape(knownDeviceTypes[k]):"")+"\",\"known\":"+String(k<24?"true":"false")+",\"white\":"+String(hasMac(m,whiteMacs,whiteCount)?"true":"false")+",\"black\":"+String(hasMac(m,blackMacs,blackCount)?"true":"false")+",\"employee\":"+String(hasMac(m,employeeMacs,employeeCount)?"true":"false")+"}";}j+="],\"saved\":[";first=true;for(int i=0;i<knownDeviceCount;i++){String m=knownDeviceMacs[i];if(!fullAccess&&(!clientMac.length()||m!=clientMac))continue;if(!first)j+=",";first=false;j+="{\"mac\":\""+m+"\",\"name\":\""+jsonEscape(knownDeviceNames[i])+"\",\"type\":\""+jsonEscape(knownDeviceTypes[i])+"\",\"connected\":"+String(secMacConnected(m,st)?"true":"false")+",\"admin\":"+String(isAdmin(m)?"true":"false")+",\"role\":\""+jsonEscape(knownDeviceRoles[i])+"\",\"permissions\":"+String(fullAccess?knownDevicePerms[i]:0)+",\"white\":"+String(hasMac(m,whiteMacs,whiteCount)?"true":"false")+",\"black\":"+String(hasMac(m,blackMacs,blackCount)?"true":"false")+",\"employee\":"+String(hasMac(m,employeeMacs,employeeCount)?"true":"false")+"}";}j+="]}";webServer.send(200,"application/json",j);}
+void secStations(){wifi_sta_list_t st={};wifi_sta_mac_ip_list_t ips={};if(esp_wifi_ap_get_sta_list(&st)!=ESP_OK){webServer.send(503,"application/json","{\"ok\":false}");return;}esp_wifi_ap_get_sta_list_with_ip(&st,&ips);String clientIp=webServer.client().remoteIP().toString(),clientMac=secClientMac();bool fullAccess=adminOK();String j="{\"ok\":true,\"ssid\":\""+jsonEscape(wifiSsid)+"\",\"adminCount\":"+String(fullAccess?adminCount:0)+",\"hasAdmin\":"+String(adminCount?"true":"false")+",\"thisClientIp\":\""+(fullAccess?clientIp:String(""))+"\",\"stations\":[";bool first=true;for(int i=0;i<st.num;i++){String m=macText(st.sta[i].mac);if(!fullAccess&&(!clientMac.length()||m!=clientMac))continue;uint8_t k=knownDeviceIndex(m);int ai=-1;for(int z=0;z<adminCount;z++)if(adminMacs[z]==m){ai=z;break;}String ip=(fullAccess&&i<ips.num)?IPAddress(ips.sta[i].ip.addr).toString():"";if(!first)j+=",";first=false;j+="{\"mac\":\""+m+"\",\"ip\":\""+ip+"\",\"rssi\":"+String(st.sta[i].rssi)+",\"admin\":"+String(ai>=0?"true":"false")+",\"adminName\":\""+(fullAccess&&ai>=0?jsonEscape(adminNames[ai]):"")+"\",\"adminSurname\":\""+(fullAccess&&ai>=0?jsonEscape(adminSurnames[ai]):"")+"\",\"name\":\""+(fullAccess&&k<24?jsonEscape(knownDeviceNames[k]):"")+"\",\"type\":\""+(fullAccess&&k<24?jsonEscape(knownDeviceTypes[k]):"")+"\",\"known\":"+String(k<24?"true":"false")+",\"white\":"+String(hasMac(m,whiteMacs,whiteCount)?"true":"false")+",\"black\":"+String(hasMac(m,blackMacs,blackCount)?"true":"false")+",\"employee\":"+String(hasMac(m,employeeMacs,employeeCount)?"true":"false")+"}";}j+="],\"saved\":[";first=true;for(int i=0;i<knownDeviceCount;i++){String m=knownDeviceMacs[i];if(!fullAccess&&(!clientMac.length()||m!=clientMac))continue;if(!first)j+=",";first=false;j+="{\"mac\":\""+m+"\",\"name\":\""+(fullAccess?jsonEscape(knownDeviceNames[i]):String(""))+"\",\"type\":\""+(fullAccess?jsonEscape(knownDeviceTypes[i]):String(""))+"\",\"connected\":"+String(secMacConnected(m,st)?"true":"false")+",\"admin\":"+String(isAdmin(m)?"true":"false")+",\"role\":\""+jsonEscape(knownDeviceRoles[i])+"\",\"permissions\":"+String(fullAccess?knownDevicePerms[i]:0)+",\"white\":"+String(hasMac(m,whiteMacs,whiteCount)?"true":"false")+",\"black\":"+String(hasMac(m,blackMacs,blackCount)?"true":"false")+",\"employee\":"+String(hasMac(m,employeeMacs,employeeCount)?"true":"false")+"}";}j+="]}";webServer.send(200,"application/json",j);}
 void secDevice(){if(!needAdmin())return;String m=normMac(webServer.arg("mac")),a=webServer.arg("action");if(!m.length()){webServer.send(400,"application/json","{\"ok\":false}");return;}int idx=(int)knownDeviceIndex(m);if(a=="delete"){if(idx<0||idx>=knownDeviceCount){webServer.send(404,"application/json","{\"ok\":false}");return;}for(int i=idx;i<knownDeviceCount-1;i++){knownDeviceMacs[i]=knownDeviceMacs[i+1];knownDeviceNames[i]=knownDeviceNames[i+1];knownDeviceTypes[i]=knownDeviceTypes[i+1];knownDeviceRoles[i]=knownDeviceRoles[i+1];knownDevicePerms[i]=knownDevicePerms[i+1];}knownDeviceCount--;knownDeviceMacs[knownDeviceCount]=knownDeviceNames[knownDeviceCount]=knownDeviceTypes[knownDeviceCount]=knownDeviceRoles[knownDeviceCount]="";knownDevicePerms[knownDeviceCount]=0;}else if(a=="save"){if(idx==255){wifi_sta_list_t st={};if(esp_wifi_ap_get_sta_list(&st)!=ESP_OK||!secMacConnected(m,st)){webServer.send(409,"application/json","{\"ok\":false,\"error\":\"device_not_connected\"}");return;}}String n=webServer.arg("name"),t=webServer.arg("type");n.trim();if(!n.length()||n.length()>32){webServer.send(400,"application/json","{\"ok\":false,\"error\":\"invalid_name\"}");return;}if(t!="phone"&&t!="laptop"&&t!="tablet"&&t!="other")t="other";if(idx==255){if(knownDeviceCount>=24){webServer.send(507,"application/json","{\"ok\":false}");return;}idx=knownDeviceCount++;knownDeviceMacs[idx]=m;}knownDeviceNames[idx]=n;knownDeviceTypes[idx]=t;}else{webServer.send(400,"application/json","{\"ok\":false}");return;}if(!saveSec()){webServer.send(500,"application/json","{\"ok\":false}");return;}webServer.send(200,"application/json","{\"ok\":true}");}
 void secPermissions(){if(!needAdmin())return;String m=normMac(webServer.arg("mac"));int ix=(int)knownDeviceIndex(m);if(ix<0||ix>=knownDeviceCount){webServer.send(404,"application/json","{\"ok\":false,\"error\":\"device_not_found\"}");return;}if(!hasMac(m,employeeMacs,employeeCount)){webServer.send(403,"application/json","{\"ok\":false,\"error\":\"device_not_employee\"}");return;}if(webServer.method()==HTTP_GET){webServer.send(200,"application/json","{\"ok\":true,\"role\":\""+jsonEscape(knownDeviceRoles[ix])+"\",\"permissions\":"+String(knownDevicePerms[ix])+"}");return;}String role=webServer.arg("role");role.trim();long mask=webServer.arg("permissions").toInt();if(!role.length()||role.length()>32||mask<0||mask>SEC_PERM_ALL){webServer.send(400,"application/json","{\"ok\":false,\"error\":\"invalid_role_or_permissions\"}");return;}knownDeviceRoles[ix]=role;knownDevicePerms[ix]=(uint16_t)mask;if(!saveSec()){webServer.send(500,"application/json","{\"ok\":false,\"error\":\"save_failed\"}");return;}secLog("PERMISSIONS_UPDATED",m+" "+role+" "+String(mask));webServer.send(200,"application/json","{\"ok\":true}");}
 void secEvent(WiFiEvent_t e,WiFiEventInfo_t i){if(e==ARDUINO_EVENT_WIFI_AP_STACONNECTED&&apStationQueue){PendingApStation p={};memcpy(p.mac,i.wifi_ap_staconnected.mac,6);p.aid=i.wifi_ap_staconnected.aid;xQueueSend(apStationQueue,&p,0);}}
@@ -3847,7 +3847,7 @@ static void drawRelayCell(uint8_t i,uint8_t active){
 void drawRelayTftScreen(bool force=false){
   uint32_t now=millis();if(!force&&tftRelayFrameReady&&now-musicUiLastDraw<50)return;musicUiLastDraw=now;
   uint8_t active=(uint8_t)relayEffectiveMask;
-  if(force||!tftRelayFrameReady){tft.fillScreen(TFT_BLACK);int headerX=max(0,TFT_UI_X-55),headerW=min((int)tft.width()-headerX,TFT_UI_W+85);tft.fillRect(headerX,0,headerW,28,deviceHeader565);tft.setTextColor(deviceBrandText565,deviceHeader565);tft.setTextSize(2);{const char* h="RELAYS";int tw=tft.textWidth(h);int titleX=headerX+(headerW-tw)/2;tft.setCursor(titleX,6);tft.print(h);}tft.setTextSize(1);tft.setTextColor(TFT_CYAN,TFT_BLACK);tft.setCursor(TFT_UI_X+5,TFT_UI_H-12);tft.print("ARROWS: SELECT  CLICK: TOGGLE");tftRelayFrameReady=true;tftCachedRelaySelection=-1;for(int i=0;i<8;i++){tftCachedRelayState[i]=-1;tftCachedRelayNames[i]="";}}
+  if(force||!tftRelayFrameReady){tft.fillScreen(TFT_BLACK);int headerX=max(0,TFT_UI_X-55),headerW=min((int)tft.width()-headerX,TFT_UI_W+85);tft.fillRect(headerX,0,headerW,28,deviceHeader565);tft.setTextColor(deviceBrandText565,deviceHeader565);tft.setTextSize(2);{const char* h="RELAYS";int tw=tft.textWidth(h);int titleX=headerX+(headerW-tw)/2;tft.setCursor(titleX,6);tft.print(h);}tft.setTextSize(1);tft.setTextColor(TFT_CYAN,TFT_BLACK);tft.setCursor(TFT_UI_X+5,TFT_UI_H-12);tft.print("UP/DOWN: SELECT  CLICK: TOGGLE");tftRelayFrameReady=true;tftCachedRelaySelection=-1;for(int i=0;i<8;i++){tftCachedRelayState[i]=-1;tftCachedRelayNames[i]="";}}
   for(uint8_t i=0;i<8;i++){bool state=(active&(1U<<i))!=0;bool oldSelected=(tftCachedRelaySelection==(int)i),newSelected=(relayTftSelection==(int)i);if(tftCachedRelayState[i]!=(state?1:0)||tftCachedRelayNames[i]!=relayNames[i]||oldSelected!=newSelected)drawRelayCell(i,active);}
   tftCachedRelaySelection=relayTftSelection;
 }
@@ -4005,11 +4005,12 @@ static void drawPhysicalMenu(bool force=false) {
   }
   lastPage=(int)physicalMenuPage;lastSelection=physicalMenuSelection;lastOffset=physicalAlarmOffset;
 }
-static void enterPhysicalMenu(){physicalMenuPage=MENU_HOME;physicalMenuSelection=0;physicalMenuFrameReady=false;tftMusicFrameReady=false;tftRelayFrameReady=false;musicUiRedrawPending=true;}
-static void leavePhysicalMenu(){if(physicalConfirmKind){if(physicalConfirmKind==2)factoryResetPending=false;physicalConfirmKind=0;}physicalMenuPage=MENU_CLOSED;physicalMenuFrameReady=false;musicUiRedrawPending=true;tftMusicFrameReady=false;tftRelayFrameReady=false;}
+static void enterPhysicalMenu(){physicalMenuEditing=false;physicalMenuPage=MENU_HOME;physicalMenuSelection=0;physicalMenuFrameReady=false;tftMusicFrameReady=false;tftRelayFrameReady=false;musicUiRedrawPending=true;}
+static void leavePhysicalMenu(){physicalMenuEditing=false;if(physicalConfirmKind){if(physicalConfirmKind==2)factoryResetPending=false;physicalConfirmKind=0;}physicalMenuPage=MENU_CLOSED;physicalMenuFrameReady=false;musicUiRedrawPending=true;tftMusicFrameReady=false;tftRelayFrameReady=false;}
 static void startPhysicalConfirmation(uint8_t kind,float gain){physicalConfirmKind=kind;physicalConfirmVolume=gain;physicalConfirmStartedMs=millis();physicalMenuPage=MENU_CONFIRM;physicalMenuSelection=1;physicalMenuFrameReady=false;tftMusicFrameReady=false;tftRelayFrameReady=false;musicUiRedrawPending=true;}
 static void cancelPhysicalConfirmation(){if(physicalConfirmKind==2)factoryResetPending=false;if(physicalConfirmKind==3){publicResetRequested=false;secLog("PUBLIC_RESET_TIMEOUT");}physicalConfirmKind=0;physicalMenuPage=MENU_CLOSED;physicalMenuFrameReady=false;tftMusicFrameReady=false;tftRelayFrameReady=false;musicUiRedrawPending=true;}
 static void physicalMenuMove(int dir){
+  if(physicalMenuPage==MENU_DISPLAY&&physicalMenuEditing){physicalMenuChange(dir);return;}
   if(physicalMenuPage==MENU_CONFIRM){physicalMenuSelection=physicalMenuSelection?0:1;physicalMenuFrameReady=false;}
   else if(physicalMenuPage==MENU_HOME){physicalMenuSelection=(physicalMenuSelection+(dir==2?4:1))%5;}
   else if(physicalMenuPage==MENU_DISPLAY){physicalMenuSelection=(physicalMenuSelection+(dir==2?3:1))%4;}
@@ -4022,9 +4023,9 @@ static void physicalMenuMove(int dir){
 }
 static void physicalMenuChange(int dir){
   if(physicalMenuPage==MENU_DISPLAY){
-    if(physicalMenuSelection==0){if(tftBrightnessSupported){displayBrightness=(uint8_t)constrain((int)displayBrightness+dir*16,0,255);applyTftBrightness();}}
-    else if(physicalMenuSelection==1)displayAlwaysOn=!displayAlwaysOn;
-    else if(physicalMenuSelection==2)displayTimeoutMinutes=(uint16_t)constrain((int)displayTimeoutMinutes+dir,1,240);
+    if(physicalMenuSelection==0){if(tftBrightnessSupported){displayBrightness=(uint8_t)constrain((int)displayBrightness+(dir==3?16:-16),0,255);applyTftBrightness();}}
+    else if(physicalMenuSelection==1)displayAlwaysOn=(dir==2);
+    else if(physicalMenuSelection==2)displayTimeoutMinutes=(uint16_t)constrain((int)displayTimeoutMinutes+(dir==3?1:-1),1,240);
     musicUiRedrawPending=true;
   }
 }
@@ -4141,23 +4142,21 @@ void processJoystick(){
     int dir=0;
     const bool cand[4]={
       directionEnabled[0]&&y<=(int)trigger[0],
-      directionEnabled[1]&&y>=(int)trigger[1],
-      directionEnabled[2]&&x<=(int)trigger[2],
-      directionEnabled[3]&&x>=(int)trigger[3]
+      false,
+      false,
+      x>=(int)trigger[3]
     };
     int best=-1,bestDelta=-1;
     for(int k=0;k<4;k++)if(cand[k]){
       const int delta=(k<2?ay:ax);
       if(delta>bestDelta){best=k;bestDelta=delta;}
     }
-    if(best==0)dir=2;else if(best==1)dir=3;else if(best==2)dir=-1;else if(best==3)dir=1;
+    if(best==0)dir=2;else if(best==3)dir=3;
 
     bool neutral=false;
-    const bool anyDirectionActive=cand[0]||cand[1]||cand[2]||cand[3];
-    if(joyLastDirection==2)neutral=(y>=(int)release[0])&&!cand[1]&&!cand[2]&&!cand[3];
-    else if(joyLastDirection==3)neutral=(y<=(int)release[1])&&!cand[0]&&!cand[2]&&!cand[3];
-    else if(joyLastDirection==-1)neutral=(x>=(int)release[2])&&!cand[0]&&!cand[1]&&!cand[3];
-    else if(joyLastDirection==1)neutral=(x<=(int)release[3])&&!cand[0]&&!cand[1]&&!cand[2];
+    const bool anyDirectionActive=cand[0]||cand[3];
+    if(joyLastDirection==2)neutral=(y>=(int)release[0])&&!cand[3];
+    else if(joyLastDirection==3)neutral=(x<=(int)release[3])&&!cand[0];
     else neutral=!anyDirectionActive&&(ax<=JOY_DEADZONE_X&&ay<=JOY_DEADZONE_Y);
 
     if(neutral){
@@ -4190,7 +4189,7 @@ void processJoystick(){
           
           musicUiRedrawPending=true;
         } else {
-          const int gi=(dir==2?0:dir==3?1:dir==-1?2:3);
+          const int gi=(dir==2?0:1);
           const uint8_t action=actionMap[gi];
           selectJoystickAction(action);
           joyVolumeHoldSinceMs=(action==2||action==3)?now:0;
@@ -4203,7 +4202,7 @@ void processJoystick(){
     }
 
     if(physicalMenuPage==MENU_CLOSED&&!relayTftPage&&joyLastDirection&&dir==joyLastDirection){
-      const int gi=joyLastDirection==2?0:joyLastDirection==3?1:joyLastDirection==-1?2:3;
+      const int gi=joyLastDirection==2?0:1;
       const uint8_t action=actionMap[gi];
       if(action==2||action==3){
         if(!joyVolumeHoldSinceMs){joyVolumeHoldSinceMs=now;joyVolumeRepeatMs=0;}
