@@ -103,6 +103,7 @@ static void wakeTftDisplay();
 static void serviceTftPower();
 void handleApiJoystick();
 static void handleApiJoySensitivity();
+static void handleApiJoystickProfiles();
 static void startPhysicalConfirmation(uint8_t kind,float gain=0.0f);
 static bool performFactoryReset();
 static bool requestPhysicalVolume(float gain);
@@ -1984,7 +1985,7 @@ const MODE=['once','repeat1','repeatall','shuffle'];
 let RELAY_NAMES=Array.from({length:8},(_,i)=>'رله '+(i+1));let RELAY_GROUPS=Array(8).fill(0);
 const TODO=[];
 let S=null,CUR=[],TM=null,AL=[],alOK=null,tmOK=null,q=Promise.resolve(),fails=0,busy=false,F='/',page='home',deviceClockSyncMs=0;
-function req(path,o={},ms=7000){const run=()=>{const c=new AbortController(),t=setTimeout(()=>c.abort(),ms);return fetch(path,Object.assign({signal:c.signal,cache:'no-store'},o)).finally(()=>clearTimeout(t))};const p=q.then(run,run);q=p.catch(()=>{});return p}
+function req(path,o={},ms=7000){const run=()=>{const c=new AbortController(),t=setTimeout(()=>c.abort(),ms),headers=Object.assign({},o.headers||{}),token=localStorage.getItem('padh_admin_token')||sessionStorage.getItem('padh_admin_token')||'';if(token)headers['X-Admin-Token']=token;return fetch(path,Object.assign({signal:c.signal,cache:'no-store'},o,{headers})).finally(()=>clearTimeout(t))};const p=q.then(run,run);q=p.catch(()=>{});return p}
 function toast(m,bad=false){const t=h('div',{class:'toast '+(bad?'bad':'good')},m);$('#toasts').append(t);setTimeout(()=>t.remove(),3200)}
 function setConn(ok,msg){for(const s of ['#conn','#conn2']){const c=$(s);if(c){c.textContent=msg;c.className='pill '+(ok?'ok':'bad')}}}
 function tmText(){return TM?new Intl.DateTimeFormat('fa-IR-u-ca-persian',{dateStyle:'full',timeStyle:'short',timeZone:'UTC'}).format(new Date(Date.UTC(TM.y,TM.m-1,TM.d,TM.h,TM.i,TM.s||0))):(tmOK===false?'نیازمند پشتیبانی ساعت RTC در فریمور':'نامشخص')}
