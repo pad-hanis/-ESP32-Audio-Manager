@@ -4104,7 +4104,7 @@ void queueRelayToggle(uint8_t idx){
   over=(uint8_t)(over|bit);
   manualRelayMask=mask;
   manualRelayOverrideMask=over;
-  Serial.printf("[JOY] Relay %u toggle queued -> %s (manual=0x%02X override=0x%02X)\\n",
+  Serial.printf("[JOY] Relay %u toggle queued -> %s (manual=0x%02X override=0x%02X)\n",
                 (unsigned)(idx+1),(mask&bit)?"ON":"OFF",(unsigned)mask,(unsigned)over);
 }
 
