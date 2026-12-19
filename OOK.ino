@@ -131,6 +131,7 @@ static uint8_t displayBrightness = 180;
 static uint8_t backGestureClicks = 3; // 2 or 3 joystick clicks
 static bool displaySettingsLoaded = false;
 static bool tftMusicFrameReady=false, tftRelayFrameReady=false;
+static bool physicalMenuFrameReady=false;
 static bool tftIsSleeping = false;
 static volatile bool tftSettingsApplyPending = false;
 static uint32_t lastValidJoystickActivityMs = 0;
@@ -3820,7 +3821,6 @@ static void drawPhysicalHeader(const char* title) {
   tft.setTextColor(deviceBrandText565, deviceHeader565); tft.setTextSize(2);
   int tw=tft.textWidth(title); tft.setCursor(TFT_UI_X+(TFT_UI_W-tw)/2, 9); tft.print(title);
 }
-static bool physicalMenuFrameReady=false;
 
 static bool performFactoryReset(){
   bool sdLocked=false;
