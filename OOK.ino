@@ -132,6 +132,7 @@ static uint8_t backGestureClicks = 3; // 2 or 3 joystick clicks
 static bool displaySettingsLoaded = false;
 static bool tftMusicFrameReady=false, tftRelayFrameReady=false;
 static bool tftIsSleeping = false;
+static volatile bool tftSettingsApplyPending = false;
 static uint32_t lastValidJoystickActivityMs = 0;
 static bool tftBrightnessSupported = (TFT_BACKLIGHT_PIN >= 0);
 static const char* WEB_SECTION_IDS[7]={"home","player","alarms","files","today","settings","relays"};
@@ -193,14 +194,20 @@ static bool saveDisplaySettings() {
 }
 static void wakeTftDisplay() {
   if (tftIsSleeping) {
-    // Backlight first, then enable the TFT panel to avoid a visible flash.
+    // Restore the controller from sleep before enabling its display output.
     tftIsSleeping = false;
-    setTftBacklight(displayBrightness > 0);
-    delay(25);
+    tft.writecommand(0x11); // SLPOUT
+    delay(120);
     tft.writecommand(0x29); // DISPON
+    delay(20);
+    setTftBacklight(displayBrightness > 0);
+
+    // Force a complete redraw after the controller leaves sleep mode.
     musicUiRedrawPending = true;
     tftMusicFrameReady = false;
     tftRelayFrameReady = false;
+    physicalMenuFrameReady = false;
+    Serial.println("[TFT] Wake recovery: SLPOUT + DISPON + full redraw");
   }
   lastValidJoystickActivityMs = millis();
 }
@@ -3455,7 +3462,9 @@ static void handleDisplaySettings(){
   if(webServer.hasArg("backDirection"))physicalBackDirection=(uint8_t)constrain(webServer.arg("backDirection").toInt(),0,4);
   if(oldA==displayAlwaysOn&&oldT==displayTimeoutMinutes&&oldB==displayBrightness&&oldC==backGestureClicks&&oldD==physicalBackDirection){sendDisplaySettingsJson();return;}
   if(!saveDisplaySettings()){displayAlwaysOn=oldA;displayTimeoutMinutes=oldT;displayBrightness=oldB;backGestureClicks=oldC;physicalBackDirection=oldD;webServer.send(500,"application/json","{\"ok\":false}");return;}
-  applyTftBrightness();wakeTftDisplay();musicUiRedrawPending=true;sendDisplaySettingsJson();
+  // The web task must never access the TFT controller directly.
+  tftSettingsApplyPending = true;
+  sendDisplaySettingsJson();
 }
 
 void setupWebServer()
@@ -4323,6 +4332,18 @@ void controlTask(void* parameter)
   {
     // Poll input and service the display first; neither waits for the SD mutex.
     processJoystick();
+
+    // Keep TFT controller operations inside controlTask to avoid cross-task SPI races.
+    if(tftSettingsApplyPending){
+      tftSettingsApplyPending = false;
+      applyTftBrightness();
+      wakeTftDisplay();
+      musicUiRedrawPending = true;
+      tftMusicFrameReady = false;
+      tftRelayFrameReady = false;
+      physicalMenuFrameReady = false;
+    }
+
     if(publicResetRequested&&physicalConfirmKind==0){physicalConfirmKind=3;physicalConfirmVolume=0;physicalConfirmStartedMs=millis();physicalMenuPage=MENU_CONFIRM;physicalMenuSelection=1;physicalMenuFrameReady=false;wakeTftDisplay();musicUiRedrawPending=true;}
     serviceTftUi();
 
