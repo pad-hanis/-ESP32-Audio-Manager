@@ -2373,6 +2373,12 @@ bool requestVolume(float gain)
 
 static bool requestPhysicalVolume(float gain){
   gain=constrain(gain,0.0f,2.0f);
+  // Red zone (>175% actual gain) requires explicit confirmation on TFT.
+  if(gain>1.75f&&!highVolumeConfirmed){
+    if(!physicalConfirmKind)startPhysicalConfirmation(1,gain);
+    else if(physicalConfirmKind==1)physicalConfirmVolume=gain;
+    return false;
+  }
   return requestVolume(gain);
 }
 
@@ -2389,7 +2395,7 @@ void handleVolume()
   int value = webServer.arg("v").toInt();
 
   value = constrain(value, 0, 100);
-  if(!requestVolume(value * 2.0f / 100.0f)){ webServer.send(503,"application/json","{\"ok\":false,\"reason\":\"audio-queue-full\"}"); return; }
+  if(!requestPhysicalVolume(value * 2.0f / 100.0f)){ if(physicalConfirmKind==1){redirectHome();return;} webServer.send(503,"application/json","{\"ok\":false,\"reason\":\"audio-queue-full\"}"); return; }
 
   Serial.print("[WEB] VOLUME = ");
   Serial.print(value);
@@ -3348,9 +3354,16 @@ void setupTft()
   // enabled first, then the TFT controller is initialized and draws the UI.
   loadDisplaySettings();
   pinMode(TFT_BACKLIGHT_PIN, OUTPUT);
+  // GPIO2 is the active-high TFT backlight enable on this board.
+  digitalWrite(TFT_BACKLIGHT_PIN, HIGH);
   setTftBacklight(displayBrightness > 0);
   delay(35);
   tft.init();
+  // Explicit controller wake sequence after initialization.
+  tft.writecommand(0x11); // SLPOUT
+  delay(120);
+  tft.writecommand(0x29); // DISPON
+  delay(20);
 
   tft.setRotation(
     TFT_ROTATION
@@ -3521,16 +3534,16 @@ void setupWebServer()
   webServer.on("/api/security/device",HTTP_POST,secDevice);
   webServer.on("/api/security/permissions",HTTP_ANY,secPermissions);
   const char* securityHeaders[]={"X-Admin-Token"};webServer.collectHeaders(securityHeaders,1);
-  webServer.on("/api/joystick", HTTP_GET, handleApiJoystick);
-  webServer.on("/api/joystick", HTTP_POST, [](){if(!needPermission(SEC_PERM_SETTINGS))return;handleApiJoystick();});
-  webServer.on("/api/joystick-sensitivity", HTTP_GET, handleApiJoySensitivity);
-  webServer.on("/api/joystick-sensitivity", HTTP_POST, [](){if(!needPermission(SEC_PERM_SETTINGS))return;handleApiJoySensitivity();});
-  webServer.on("/api/theme", HTTP_GET, handleApiTheme);
-  webServer.on("/api/theme", HTTP_POST, [](){if(!needPermission(SEC_PERM_SETTINGS))return;handleApiTheme();});
-  webServer.on("/api/device-theme", HTTP_GET, handleApiDeviceTheme);
-  webServer.on("/api/device-theme", HTTP_POST, [](){if(!needPermission(SEC_PERM_SETTINGS))return;handleApiDeviceTheme();});
-  webServer.on("/api/display", HTTP_GET, handleDisplaySettings);
-  webServer.on("/api/display", HTTP_POST, [](){if(!needPermission(SEC_PERM_SETTINGS))return;handleDisplaySettings();});
+  webServer.on("/api/joystick", HTTP_GET, [](){if(!needAdmin())return;handleApiJoystick();});
+  webServer.on("/api/joystick", HTTP_POST, [](){if(!needAdmin())return;handleApiJoystick();});
+  webServer.on("/api/joystick-sensitivity", HTTP_GET, [](){if(!needAdmin())return;handleApiJoySensitivity();});
+  webServer.on("/api/joystick-sensitivity", HTTP_POST, [](){if(!needAdmin())return;handleApiJoySensitivity();});
+  webServer.on("/api/theme", HTTP_GET, [](){if(!needAdmin())return;handleApiTheme();});
+  webServer.on("/api/theme", HTTP_POST, [](){if(!needAdmin())return;handleApiTheme();});
+  webServer.on("/api/device-theme", HTTP_GET, [](){if(!needAdmin())return;handleApiDeviceTheme();});
+  webServer.on("/api/device-theme", HTTP_POST, [](){if(!needAdmin())return;handleApiDeviceTheme();});
+  webServer.on("/api/display", HTTP_GET, [](){if(!needAdmin())return;handleDisplaySettings();});
+  webServer.on("/api/display", HTTP_POST, [](){if(!needAdmin())return;handleDisplaySettings();});
   webServer.on("/api/factory-reset/request", HTTP_POST, [](){if(!needAdmin())return;handleFactoryResetRequest();});
   webServer.on("/api/factory-reset/status", HTTP_GET, handleFactoryResetStatus);
   webServer.on("/api/time", HTTP_GET, [](){if(!needPermission(SEC_PERM_SETTINGS))return;handleApiTime();});
@@ -3957,7 +3970,7 @@ static void drawPhysicalMenu(bool force=false) {
       tft.setTextColor(TFT_WHITE,TFT_BLACK);tft.setTextSize(1);
       if(physicalConfirmKind==3){tft.setCursor(TFT_UI_X+8,50);tft.print("Make device PUBLIC?");tft.setCursor(TFT_UI_X+8,70);tft.print("Admins and MAC lists erased.");tft.setCursor(TFT_UI_X+8,90);tft.print("Wi-Fi credentials are kept.");}
       else if(physicalConfirmKind==2){tft.setCursor(TFT_UI_X+8,58);tft.print("Factory reset requested");tft.setCursor(TFT_UI_X+8,78);tft.print("Settings and alarm schedules reset.");tft.setCursor(TFT_UI_X+8,98);tft.print("Music files will be kept.");}
-      else {tft.setCursor(TFT_UI_X+8,58);tft.print("Volume above 100% can damage");tft.setCursor(TFT_UI_X+8,76);tft.print("the speaker. Continue carefully.");}
+      else {tft.setCursor(TFT_UI_X+8,58);tft.print("Volume above 175% can damage");tft.setCursor(TFT_UI_X+8,76);tft.print("the speaker. Continue carefully.");}
       const int by=145,bw=92,bh=34,gap=12,left=TFT_UI_X+(TFT_UI_W-(bw*2+gap))/2;
       uint16_t yesBg=physicalMenuSelection==0?TFT_DARKGREEN:TFT_DARKGREY;
       uint16_t noBg=physicalMenuSelection==1?TFT_DARKCYAN:TFT_DARKGREY;
