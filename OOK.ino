@@ -4349,10 +4349,10 @@ void processJoystick(){
       } else if(relayTftPage){
         if(relayMap[4]==4)queueRelayToggle(relayTftSelection);
         else if(relayMap[4]==5){relayTftPage=false;tftRelayFrameReady=false;tftMusicFrameReady=false;}
-        else if(relayMap[4]==0)relayTftSelection=(uint8_t)((relayTftSelection/4)*4+relayTftSelection%4);
+        else if(relayMap[4]==0)relayTftSelection=(uint8_t)(relayTftSelection%4);
         else if(relayMap[4]==1)relayTftSelection=(uint8_t)(4+relayTftSelection%4);
-        else if(relayMap[4]==2)relayTftSelection=(uint8_t)((relayTftSelection/4)*4+(relayTftSelection+3)%4);
-        else if(relayMap[4]==3)relayTftSelection=(uint8_t)((relayTftSelection/4)*4+(relayTftSelection+1)%4);
+        else if(relayMap[4]==2)relayTftSelection=(uint8_t)((relayTftSelection/4)*4+((relayTftSelection%4+3)%4));
+        else if(relayMap[4]==3)relayTftSelection=(uint8_t)((relayTftSelection/4)*4+((relayTftSelection%4+1)%4));
       } else selectJoystickAction(actionMap[4]);
       musicUiRedrawPending=true;
     }
