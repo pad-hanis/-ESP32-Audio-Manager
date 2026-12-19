@@ -467,7 +467,7 @@ class PadhanisAudioOutputI2SEQ : public AudioOutputI2S {
   Biquad bands[3];
   float x1[3][2]={},x2[3][2]={},y1[3][2]={},y2[3][2]={};
   void normalizeBand(uint8_t index,float b0,float b1,float b2,float a0,float a1,float a2) {
-    if(fabsf(a0)<0.000001f){bands[index]={};return;}
+    if(fabsf(a0)<0.000001f){bands[index].b0=1.0f;bands[index].b1=bands[index].b2=0.0f;bands[index].a1=bands[index].a2=0.0f;return;}
     bands[index].b0=b0/a0;bands[index].b1=b1/a0;bands[index].b2=b2/a0;
     bands[index].a1=a1/a0;bands[index].a2=a2/a0;
   }
