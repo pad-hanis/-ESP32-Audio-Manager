@@ -4200,10 +4200,10 @@ void processJoystick(){
   if(now-joyLastActionMs<JOY_SAMPLE_INTERVAL_MS)return;
   joyLastActionMs=now;
   uint16_t trigger[4],release[4],debounceMs,neutralMs,repeatMs;
-  bool directionEnabled[4];uint8_t actionMap[5];
+  bool directionEnabled[4];uint8_t actionMap[5],menuMap[5],relayMap[5];
   portENTER_CRITICAL(&joyConfigMux);
   memcpy(trigger,joyTriggerRaw,sizeof(trigger));memcpy(release,joyReleaseRaw,sizeof(release));
-  memcpy(directionEnabled,joyDirectionEnabled,sizeof(directionEnabled));memcpy(actionMap,joyActionMap,sizeof(actionMap));
+  memcpy(directionEnabled,joyDirectionEnabled,sizeof(directionEnabled));memcpy(actionMap,joyActionMap,sizeof(actionMap));memcpy(menuMap,joyMenuMap,sizeof(menuMap));memcpy(relayMap,joyRelayMap,sizeof(relayMap));
   debounceMs=joyDebounceMs;neutralMs=joyNeutralStableMs;repeatMs=joyRepeatMs;
   portEXIT_CRITICAL(&joyConfigMux);
 
@@ -4252,23 +4252,32 @@ void processJoystick(){
       else if(now-joyCandidateSinceMs>=debounceMs){
         wakeTftDisplay();lastValidJoystickActivityMs=now;
         joyLastDirection=dir;joyCandidateDirection=0;joyCandidateSinceMs=0;
+        const int gi=(dir==2?0:dir==3?1:dir==-1?2:3);
+        const uint8_t menuAction=menuMap[gi],relayAction=relayMap[gi];
         const bool menuBack=(physicalMenuPage!=MENU_CLOSED&&physicalMenuPage!=MENU_CONFIRM)&&
-          ((physicalBackDirection==1&&dir==2)||(physicalBackDirection==2&&dir==3)||
-           (physicalBackDirection==3&&dir==-1)||(physicalBackDirection==4&&dir==1));
+          (((physicalBackDirection==1&&dir==2)||(physicalBackDirection==2&&dir==3)||
+            (physicalBackDirection==3&&dir==-1)||(physicalBackDirection==4&&dir==1))||menuAction==5);
         if(menuBack){
           if(physicalMenuPage==MENU_DISPLAY)saveDisplaySettings();
           if(physicalMenuPage==MENU_HOME)leavePhysicalMenu();
           else{physicalMenuPage=MENU_HOME;physicalMenuSelection=0;musicUiRedrawPending=true;}
         } else if(physicalMenuPage!=MENU_CLOSED){
-          if(dir==2||dir==3)physicalMenuMove(dir);else physicalMenuChange(dir);
+          if(physicalMenuPage==MENU_CONFIRM){if(dir==2||dir==3)physicalMenuMove(dir);}
+          else if(menuAction==0)physicalMenuMove(2);
+          else if(menuAction==1)physicalMenuMove(3);
+          else if(menuAction==2)physicalMenuChange(2);
+          else if(menuAction==3)physicalMenuChange(3);
         } else if(relayTftPage){
           uint8_t row=relayTftSelection/4,col=relayTftSelection%4;
-          if(dir==-1)col=(col+3)%4;else if(dir==1)col=(col+1)%4;
-          else if(dir==2||dir==3)row=1-row;
+          if(relayAction==0)row=0;
+          else if(relayAction==1)row=1;
+          else if(relayAction==2)col=(col+3)%4;
+          else if(relayAction==3)col=(col+1)%4;
+          else if(relayAction==4)queueRelayToggle(relayTftSelection);
+          else if(relayAction==5){relayTftPage=false;tftRelayFrameReady=false;tftMusicFrameReady=false;}
           relayTftSelection=(uint8_t)(row*4+col);
           musicUiRedrawPending=true;
         } else {
-          const int gi=(dir==2?0:dir==3?1:dir==-1?2:3);
           const uint8_t action=actionMap[gi];
           selectJoystickAction(action);
           joyVolumeHoldSinceMs=(action==2||action==3)?now:0;
@@ -4330,9 +4339,21 @@ void processJoystick(){
       else if(relayTftPage){relayTftPage=false;tftRelayFrameReady=false;tftMusicFrameReady=false;musicUiRedrawPending=true;}
       else enterPhysicalMenu();
     } else if(clicks==1){
-      if(physicalMenuPage!=MENU_CLOSED)physicalMenuSelect();
-      else if(relayTftPage)queueRelayToggle(relayTftSelection);
-      else selectJoystickAction(actionMap[4]);
+      if(physicalMenuPage!=MENU_CLOSED){
+        if(menuMap[4]==4)physicalMenuSelect();
+        else if(menuMap[4]==5)leavePhysicalMenu();
+        else if(menuMap[4]==0)physicalMenuMove(2);
+        else if(menuMap[4]==1)physicalMenuMove(3);
+        else if(menuMap[4]==2)physicalMenuChange(2);
+        else if(menuMap[4]==3)physicalMenuChange(3);
+      } else if(relayTftPage){
+        if(relayMap[4]==4)queueRelayToggle(relayTftSelection);
+        else if(relayMap[4]==5){relayTftPage=false;tftRelayFrameReady=false;tftMusicFrameReady=false;}
+        else if(relayMap[4]==0)relayTftSelection=(uint8_t)((relayTftSelection/4)*4+relayTftSelection%4);
+        else if(relayMap[4]==1)relayTftSelection=(uint8_t)(4+relayTftSelection%4);
+        else if(relayMap[4]==2)relayTftSelection=(uint8_t)((relayTftSelection/4)*4+(relayTftSelection+3)%4);
+        else if(relayMap[4]==3)relayTftSelection=(uint8_t)((relayTftSelection/4)*4+(relayTftSelection+1)%4);
+      } else selectJoystickAction(actionMap[4]);
       musicUiRedrawPending=true;
     }
   }
