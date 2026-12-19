@@ -3906,7 +3906,7 @@ static void drawPhysicalMenuRow(int row) {
     tft.fillRoundRect(TFT_UI_X+5,y,TFT_UI_W-10,36,5,bg);
     tft.drawRoundRect(TFT_UI_X+5,y,TFT_UI_W-10,36,5,row==physicalMenuSelection?TFT_YELLOW:TFT_DARKGREY);
     tft.setTextColor(TFT_WHITE,bg);tft.setCursor(TFT_UI_X+12,y+8);tft.print(labels[row]);
-    tft.setCursor(TFT_UI_X+TFT_UI_W-82,y+8);
+    tft.setCursor(TFT_UI_X+TFT_UI_W-82,y+8);if(row==physicalMenuSelection&&physicalMenuEditing){tft.setTextColor(TFT_YELLOW,bg);tft.print("EDIT ");tft.setTextColor(TFT_WHITE,bg);}
     if(row==0){if(tftBrightnessSupported)tft.print(displayBrightness);else tft.print("N/A");}
     if(row==1)tft.print(displayAlwaysOn?"ON":"OFF");
     if(row==2){tft.print(displayTimeoutMinutes);tft.print("m");}
@@ -3955,7 +3955,7 @@ static void drawPhysicalMenu(bool force=false) {
       for(int i=0;i<5;i++)drawPhysicalMenuRow(i);
     } else if(physicalMenuPage==MENU_DISPLAY) {
       for(int i=0;i<4;i++)drawPhysicalMenuRow(i);
-      tft.setTextColor(TFT_LIGHTGREY,TFT_BLACK);tft.setCursor(TFT_UI_X+7,TFT_UI_H-13);tft.print("LEFT/RIGHT: CHANGE  CLICK: SAVE");
+      tft.setTextColor(TFT_LIGHTGREY,TFT_BLACK);tft.setCursor(TFT_UI_X+7,TFT_UI_H-13);tft.print(physicalMenuEditing?"UP/DOWN: ADJUST  CLICK: DONE":"UP/DOWN: SELECT  CLICK: EDIT");
     } else if(physicalMenuPage==MENU_ALARMS) {
       if(alarmCount==0){tft.setTextColor(TFT_LIGHTGREY,TFT_BLACK);tft.setCursor(TFT_UI_X+10,55);tft.print("No alarms configured");}
       for(int i=0;i<4;i++)drawPhysicalMenuRow(i);
@@ -4039,7 +4039,7 @@ static void physicalMenuSelect(){
     else if(kind==3){publicResetRequested=false;secLog("PUBLIC_RESET_CANCELLED");}
     physicalMenuPage=MENU_CLOSED;physicalMenuFrameReady=false;tftMusicFrameReady=false;tftRelayFrameReady=false;musicUiRedrawPending=true;
   } else if(physicalMenuPage==MENU_HOME){
-    if(physicalMenuSelection==0){physicalMenuPage=MENU_DISPLAY;physicalMenuSelection=0;}
+    if(physicalMenuSelection==0){physicalMenuEditing=false;physicalMenuPage=MENU_DISPLAY;physicalMenuSelection=0;}
     else if(physicalMenuSelection==1){physicalMenuPage=MENU_ALARMS;physicalMenuSelection=0;physicalAlarmOffset=0;}
     else if(physicalMenuSelection==2)physicalMenuPage=MENU_CONNECTION;
     else if(physicalMenuSelection==3){physicalMenuPage=MENU_PROGRAMS;physicalMenuSelection=max(0,currentIndex);}
@@ -4047,8 +4047,8 @@ static void physicalMenuSelect(){
   } else if(physicalMenuPage==MENU_PROGRAMS){
     if(physicalMenuSelection>=0&&physicalMenuSelection<playlistCount){AudioCommand c={};c.type=AC_PLAY_INDEX;c.value=physicalMenuSelection;queueAudioCommand(c);leavePhysicalMenu();}
   } else if(physicalMenuPage==MENU_DISPLAY){
-    if(physicalMenuSelection==3){saveDisplaySettings();physicalMenuPage=MENU_HOME;}
-    else {saveDisplaySettings();}
+    if(physicalMenuSelection==3){saveDisplaySettings();physicalMenuEditing=false;physicalMenuPage=MENU_HOME;}
+    else {physicalMenuEditing=!physicalMenuEditing;if(!physicalMenuEditing)saveDisplaySettings();}
   } else if(physicalMenuPage==MENU_ALARMS){
     int idx=physicalAlarmOffset+physicalMenuSelection;
     if(idx>=0&&idx<alarmCount){
@@ -4177,7 +4177,7 @@ void processJoystick(){
           ((physicalBackDirection==1&&dir==2)||(physicalBackDirection==2&&dir==3)||
            (physicalBackDirection==3&&dir==-1)||(physicalBackDirection==4&&dir==1));
         if(menuBack){
-          if(physicalMenuPage==MENU_DISPLAY)saveDisplaySettings();
+          if(physicalMenuPage==MENU_DISPLAY){if(physicalMenuEditing){physicalMenuEditing=false;saveDisplaySettings();musicUiRedrawPending=true;}else saveDisplaySettings();}
           if(physicalMenuPage==MENU_HOME)leavePhysicalMenu();
           else{physicalMenuPage=MENU_HOME;physicalMenuSelection=0;musicUiRedrawPending=true;}
         } else if(physicalMenuPage!=MENU_CLOSED){
