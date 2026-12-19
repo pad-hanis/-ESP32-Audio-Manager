@@ -4535,7 +4535,14 @@ void setup()
   RelayWire.begin(RELAY_SDA_PIN,RELAY_SCL_PIN,100000);
   if(sdReady){loadRelayNames();loadRelayGroups();}
   loadManualRelayState();
-  const uint8_t bootRelayMask=expandRelayGroups((uint8_t)manualRelayMask & (uint8_t)manualRelayOverrideMask);
+  uint8_t bootScheduledMask=0;
+  struct tm bootRelayTime;
+  if(getClockFields(bootRelayTime)){
+    for(int i=0;i<alarmCount;i++)if(relayScheduleActive(alarms[i],bootRelayTime))bootScheduledMask|=alarms[i].relayMask;
+  }
+  const uint8_t bootRelayRequested=(bootScheduledMask & (uint8_t)~manualRelayOverrideMask) |
+                                   ((uint8_t)manualRelayMask & (uint8_t)manualRelayOverrideMask);
+  const uint8_t bootRelayMask=expandRelayGroups(bootRelayRequested);
   const uint8_t bootRelayOutput=(uint8_t)~bootRelayMask;
   RelayWire.beginTransmission(RELAY_PCF_ADDRESS);
   RelayWire.write(bootRelayOutput);
