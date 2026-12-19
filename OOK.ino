@@ -588,7 +588,7 @@ bool joySwitchWasDown=false;
 // حداکثر بهرهٔ خروجی در رابط کاربری 1.20 = 120% است.
 
 float volumeGain = 0.25f;
-static void saveMasterVolume(float gain){Preferences p;if(!p.begin("padhvol",false))return;p.putUShort("master",(uint16_t)constrain((int)lroundf(gain*100.0f),0,380));p.end();}
+static void saveMasterVolume(float gain){Preferences p;if(!p.begin("padhvol",false))return;p.putUShort("master",(uint16_t)constrain((int)lroundf(gain*100.0f),0,200));p.end();}
 portMUX_TYPE volumeTargetMux = portMUX_INITIALIZER_UNLOCKED;
 float joystickVolumeTarget = 0.25f;
 float playbackSpeed = 1.0f;
@@ -754,7 +754,7 @@ bool isMP3(String name)
 bool isSupportedAudioUpload(String name)
 {
   name.toLowerCase();
-  return name.endsWith(".mp3") || name.endsWith(".m4a") || name.endsWith(".wav");
+  return name.endsWith(".mp3");
 }
 
 // Conservative validation for paths received from the browser.
@@ -1929,11 +1929,11 @@ select{border-color:#c9bea4!important;color-scheme:light}
   </section>
   <section id="alarms" class="pg">
     <article class="card"><h2>ساعت دستگاه</h2><div id="alban" class="banner">در حال بررسی ساعت…</div><form id="clockform" class="formrow"><div class="field full"><label for="clockdt">تاریخ و ساعت</label><input id="clockdt" name="dt" type="datetime-local" step="1" required></div><button class="primary" type="submit">تنظیم ساعت دستگاه</button></form><p class="note">برای حفظ ساعت پس از قطع برق، ماژول DS3231 باید نصب باشد.</p></article>
-    <article class="card"><h2>افزودن زنگ</h2><form id="alarmform" class="formrow"><div class="field"><label>نام زنگ</label><input name="alarmName" maxlength="48" value="زنگ جدید" required></div><div class="field"><label>ساعت شروع برنامه و گروه رله</label><input name="alarmTime" type="time" step="1" required></div><div class="field"><label>موسیقی (اختیاری برای برنامه رله‌ای)</label><select id="alarmFile" name="alarmFile"><option value="">در حال بارگذاری فایل‌ها…</option></select></div><div class="field"><label>ساعت پایان گروه رله</label><input name="relayEndTime" type="time" step="1"></div><div class="field full"><label>رله‌های این برنامه</label><div class="modes"><label><input type="checkbox" name="r0"> <span id="relayLabel0">رله ۱</span></label><label><input type="checkbox" name="r1"> <span id="relayLabel1">رله ۲</span></label><label><input type="checkbox" name="r2"> <span id="relayLabel2">رله ۳</span></label><label><input type="checkbox" name="r3"> <span id="relayLabel3">رله ۴</span></label><label><input type="checkbox" name="r4"> <span id="relayLabel4">رله ۵</span></label><label><input type="checkbox" name="r5"> <span id="relayLabel5">رله ۶</span></label><label><input type="checkbox" name="r6"> <span id="relayLabel6">رله ۷</span></label><label><input type="checkbox" name="r7"> <span id="relayLabel7">رله ۸</span></label></div></div><div class="field"><label>الگو</label><select name="schedule" id="schedule"><option value="daily">هر روز</option><option value="workdays">شنبه تا چهارشنبه</option><option value="weekend">پنجشنبه و جمعه</option><option value="custom">روزهای انتخابی</option><option value="once">یک‌بار در تاریخ مشخص</option></select></div><div class="field" id="datefield" hidden><label>تاریخ زنگ یک‌باره</label><input name="alarmDate" type="date"></div><div class="field"><label>تعداد پخش (۱ تا ۲۰)</label><input name="alarmRepeat" type="number" min="1" max="20" value="1" required></div><div class="field"><label>صدای زنگ (۰ تا ۳۸۰٪)</label><input name="alarmGain" type="number" min="0" max="380" step="1" value="50" required></div><div class="field"><label><input name="alarmEnabled" type="checkbox" checked> فعال باشد</label></div><div id="customdays" class="field full" hidden><label>روزهای هفته (شنبه تا جمعه)</label><div class="modes"><label><input type="checkbox" name="d0" checked> ش</label><label><input type="checkbox" name="d1" checked> ی</label><label><input type="checkbox" name="d2" checked> د</label><label><input type="checkbox" name="d3" checked> س</label><label><input type="checkbox" name="d4" checked> چ</label><label><input type="checkbox" name="d5"> پ</label><label><input type="checkbox" name="d6"> ج</label></div></div><button class="uploadbtn" type="submit">ذخیره زنگ</button></form></article>
+    <article class="card"><h2>افزودن زنگ</h2><form id="alarmform" class="formrow"><div class="field"><label>نام زنگ</label><input name="alarmName" maxlength="48" value="زنگ جدید" required></div><div class="field"><label>ساعت شروع برنامه و گروه رله</label><input name="alarmTime" type="time" step="1" required></div><div class="field"><label>موسیقی (اختیاری برای برنامه رله‌ای)</label><select id="alarmFile" name="alarmFile"><option value="">در حال بارگذاری فایل‌ها…</option></select></div><div class="field"><label>ساعت پایان گروه رله</label><input name="relayEndTime" type="time" step="1"></div><div class="field full"><label>رله‌های این برنامه</label><div class="modes"><label><input type="checkbox" name="r0"> <span id="relayLabel0">رله ۱</span></label><label><input type="checkbox" name="r1"> <span id="relayLabel1">رله ۲</span></label><label><input type="checkbox" name="r2"> <span id="relayLabel2">رله ۳</span></label><label><input type="checkbox" name="r3"> <span id="relayLabel3">رله ۴</span></label><label><input type="checkbox" name="r4"> <span id="relayLabel4">رله ۵</span></label><label><input type="checkbox" name="r5"> <span id="relayLabel5">رله ۶</span></label><label><input type="checkbox" name="r6"> <span id="relayLabel6">رله ۷</span></label><label><input type="checkbox" name="r7"> <span id="relayLabel7">رله ۸</span></label></div></div><div class="field"><label>الگو</label><select name="schedule" id="schedule"><option value="daily">هر روز</option><option value="workdays">شنبه تا چهارشنبه</option><option value="weekend">پنجشنبه و جمعه</option><option value="custom">روزهای انتخابی</option><option value="once">یک‌بار در تاریخ مشخص</option></select></div><div class="field" id="datefield" hidden><label>تاریخ زنگ یک‌باره</label><input name="alarmDate" type="date"></div><div class="field"><label>تعداد پخش (۱ تا ۲۰)</label><input name="alarmRepeat" type="number" min="1" max="20" value="1" required></div><div class="field"><label>صدای زنگ (۰ تا ۲۰۰٪)</label><input name="alarmGain" type="number" min="0" max="200" step="1" value="50" required></div><div class="field"><label><input name="alarmEnabled" type="checkbox" checked> فعال باشد</label></div><div id="customdays" class="field full" hidden><label>روزهای هفته (شنبه تا جمعه)</label><div class="modes"><label><input type="checkbox" name="d0" checked> ش</label><label><input type="checkbox" name="d1" checked> ی</label><label><input type="checkbox" name="d2" checked> د</label><label><input type="checkbox" name="d3" checked> س</label><label><input type="checkbox" name="d4" checked> چ</label><label><input type="checkbox" name="d5"> پ</label><label><input type="checkbox" name="d6"> ج</label></div></div><button class="uploadbtn" type="submit">ذخیره زنگ</button></form></article>
     <article class="card"><h2>زنگ‌های ذخیره‌شده</h2><div id="allist" class="list"><div class="empty">در حال بارگذاری…</div></div></article>
   </section>
   <section id="files" class="pg">
-    <article class="card upload-card"><h2>بارگذاری فایل صوتی از گوشی</h2><p class="note">می‌توانید فایل ضبط‌شده یا موسیقی با فرمت MP3، M4A یا WAV را از گوشی انتخاب و روی کارت حافظه ذخیره کنید. در بعضی گوشی‌ها، انتخاب‌گر فایل گزینه ضبط صدا را نیز ارائه می‌کند. توجه: در نسخه فعلی پخش مستقیم دستگاه همچنان فقط برای MP3 فعال است؛ فایل‌های M4A و WAV پس از بارگذاری ذخیره می‌شوند اما تا اضافه‌شدن decoder مربوط، قابل پخش نیستند. هنگام بارگذاری، پخش موسیقی متوقف می‌شود.</p><form id="up"><div class="field"><label for="upf">انتخاب موسیقی یا فایل ضبط‌شده</label><input id="upf" type="file" accept="audio/*,.mp3,.m4a,.wav" required></div><button class="uploadbtn" type="submit">بارگذاری در پوشه فعلی</button><progress id="prog" class="progress" max="100" value="0" hidden></progress></form></article>
+    <article class="card upload-card"><h2>بارگذاری فایل صوتی از گوشی</h2><p class="note">فقط فایل‌های MP3 از گوشی روی کارت حافظه ذخیره و توسط بلندگوی دستگاه پخش می‌شوند. هنگام بارگذاری، پخش موسیقی متوقف می‌شود.</p><form id="up"><div class="field"><label for="upf">انتخاب موسیقی یا فایل ضبط‌شده</label><input id="upf" type="file" accept=".mp3,audio/mpeg" required></div><button class="uploadbtn" type="submit">بارگذاری در پوشه فعلی</button><progress id="prog" class="progress" max="100" value="0" hidden></progress></form></article>
     <article class="card"><div class="sectionhead"><h2>مدیریت کارت حافظه</h2><div><button id="new-folder">＋ پوشه جدید</button> <button id="refresh-files">↻ تازه‌سازی</button></div></div><div class="modes" id="memory-views"><button type="button" data-memory-view="folder" class="on">پوشه فعلی</button><button type="button" data-memory-view="music">مشاهده همه موزیک‌ها</button><button type="button" data-memory-view="all">مشاهده همه فایل‌ها</button></div><div class="muted small">پوشه فعلی</div><div id="folder" dir="auto">/</div><div id="crumbs" class="crumbs"></div><div id="flist" class="list"><div class="empty">در حال خواندن کارت…</div></div></article>
   </section>
   <section id="today" class="pg"><article class="card"><h2>برنامه امروز</h2><p id="tdate" class="muted"></p><div id="tlist"><div class="banner">برنامه امروز تا زمان اضافه شدن زمان‌بند واقعی و API ساعت در فریمور قابل محاسبه نیست.</div></div></article></section>
@@ -4090,7 +4090,7 @@ void selectJoystickAction(uint8_t action){
   AudioCommand c={};
   switch(action){
     case 0:case 1:{int base=currentIndex<0?0:currentIndex;int next=base;if(playlistCount>0){if(action==0)next=(base-1+playlistCount)%playlistCount;else next=(base+1)%playlistCount;c.type=AC_SELECT_INDEX;c.value=next;}else return;break;}
-    case 2:case 3:{float target;portENTER_CRITICAL(&volumeTargetMux);target=constrain(joystickVolumeTarget+(action==3?0.01f:-0.01f),0.0f,3.8f);portEXIT_CRITICAL(&volumeTargetMux);requestPhysicalVolume(target);return;}
+    case 2:case 3:{float target;portENTER_CRITICAL(&volumeTargetMux);target=constrain(joystickVolumeTarget+(action==3?0.02f:-0.02f),0.0f,2.0f);portEXIT_CRITICAL(&volumeTargetMux);requestPhysicalVolume(target);return;}
     case 4:c.type=AC_TOGGLE;break;case 5:c.type=AC_STOP;break;case 6:return;case 7:if(relayTftPage){relayTftPage=false;tftRelayFrameReady=false;tftMusicFrameReady=false;musicUiRedrawPending=true;}return;default:return;
   }
   if(!queueAudioCommand(c))Serial.println("[JOY] Audio command queue full");
@@ -4215,7 +4215,7 @@ void processJoystick(){
       joyCandidateDirection=0;joyCandidateSinceMs=0;
     }
 
-    if(physicalMenuPage==MENU_CLOSED&&!relayTftPage&&joyLastDirection&&dir==joyLastDirection){
+    if(physicalMenuPage==MENU_CLOSED&&!relayTftPage&&joyLastDirection&&!neutral){
       const int gi=joyLastDirection==2?0:joyLastDirection==3?1:joyLastDirection==-1?2:3;
       const uint8_t action=actionMap[gi];
       if(action==2||action==3){
@@ -4223,7 +4223,7 @@ void processJoystick(){
         if(now-joyVolumeHoldSinceMs>=JOY_VOLUME_HOLD_DELAY_MS&&
            (!joyVolumeRepeatMs||now-joyVolumeRepeatMs>=repeatMs)){
           float target;portENTER_CRITICAL(&volumeTargetMux);
-          target=constrain(joystickVolumeTarget+(action==3?JOY_VOLUME_STEP:-JOY_VOLUME_STEP),0.0f,1.2f);
+          target=constrain(joystickVolumeTarget+(action==3?JOY_VOLUME_STEP:-JOY_VOLUME_STEP),0.0f,2.0f);
           portEXIT_CRITICAL(&volumeTargetMux);
           requestPhysicalVolume(target);
           joyVolumeRepeatMs=now;
@@ -4316,14 +4316,14 @@ void processAudioCommands()
         else if(currentIndex>=0&&currentIndex<playlistCount)playCurrent();
         break;
       case AC_SET_VOLUME:
-        volumeGain=constrain(c.gain,0.0f,3.8f);
+        volumeGain=constrain(c.gain,0.0f,2.0f);
         portENTER_CRITICAL(&volumeTargetMux); joystickVolumeTarget=volumeGain; portEXIT_CRITICAL(&volumeTargetMux);
         saveMasterVolume(volumeGain);
         if(audioOutput) audioOutput->SetGain(volumeGain);
         break;
       case AC_ALARM:
         if(uploadActive || !safePath(String(c.path)) || !isMP3(String(c.path)) || !SD.exists(String(c.path))) break;
-        volumeBeforeAlarm=volumeGain;volumeGain=constrain(c.gain,0.0f,3.8f);portENTER_CRITICAL(&volumeTargetMux);joystickVolumeTarget=volumeGain;portEXIT_CRITICAL(&volumeTargetMux);alarmPlaybackPath=String(c.path);
+        volumeBeforeAlarm=volumeGain;volumeGain=constrain(c.gain,0.0f,2.0f);portENTER_CRITICAL(&volumeTargetMux);joystickVolumeTarget=volumeGain;portEXIT_CRITICAL(&volumeTargetMux);alarmPlaybackPath=String(c.path);
         alarmRepeatsRemaining=c.repeats;activeAlarmId=(uint32_t)c.value;alarmPlaybackActive=true;
         Serial.printf("[ALARM] Firing id=%lu repeat=%u gain=%.2f\n",(unsigned long)activeAlarmId,(unsigned)alarmRepeatsRemaining,volumeGain);
         if(!startTrack(alarmPlaybackPath)){alarmPlaybackActive=false;alarmRepeatsRemaining=0;activeAlarmId=0;volumeGain=volumeBeforeAlarm;portENTER_CRITICAL(&volumeTargetMux);joystickVolumeTarget=volumeGain;portEXIT_CRITICAL(&volumeTargetMux);}
